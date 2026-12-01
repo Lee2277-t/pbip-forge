@@ -2,11 +2,23 @@
 
 **直接生成完整的 Power BI 项目（`.pbip`），不再用 computer-use 一页页点 Power BI Desktop。**
 
+**[下载销售仪表板示例 ZIP](https://github.com/Lee2277-t/pbip-forge/releases/download/demo-v1/pbip-forge-sales-sample.zip)** · [示例说明](https://github.com/Lee2277-t/pbip-forge/releases/tag/demo-v1)
+
+解压整个示例包，在 Power BI Desktop 中打开 `Sales Performance.pbip`。示例有两页报表、九个视觉对象，销售数据已经内嵌。图中是用同一份示例数据绘制的月度营收预览。
+
+![示例销售数据的月度营收预览](docs/sales-sample-preview.png)
+
+要自行生成同一个工程，在仓库根目录用 Node.js 20 或更新版本运行以下命令。
+
+```powershell
+node bin/pbip-forge.mjs build examples/sales-dashboard.json --output sample-out
+```
+
 生成内容同时包含：
 
 - **语义模型**：TMDL 表、列、DAX 度量值、计算列、关系、层级、RLS 角色
 - **报表**：PBIR 页面、文本框、卡片、柱状图/条形图、折线图、面积图、饼图/环形图、表格、矩阵、切片器、散点图、仪表、KPI
-- **可验证**：TMDL 用 Power BI 引擎解析；PBIR 用微软官方 JSON Schema 校验
+- **可验证**：PBIR 支持结构检查。检测到可加载的 Power BI Tabular 组件时，也会用它解析 TMDL。
 - **跨平台入口**：MCP、CLI、DSH 原生插件
 
 生成后直接用 Power BI Desktop 打开 `.pbip` 即可；需要单文件时在 Desktop 里 `File > Save as` 保存为 `.pbix`，或直接发布到 Fabric。
