@@ -1247,7 +1247,7 @@ try {
     assert.equal(summary.removed, 0)
     const [amount, scientific, empty] = summary.numericTotals
     assert.deepEqual(amount, { column: 'Amount', status: 'compared', baseline: { sum: '0', observed: 3, blank: 1 },
-      candidate: { sum: '0.1', observed: 3, blank: 1 }, delta: '0.1', maxAbsoluteDelta: '0.1' })
+      candidate: { sum: '0.1', observed: 3, blank: 1 }, delta: '0.1', clearedValues: 0, filledValues: 0, maxAbsoluteDelta: '0.1' })
     assert.equal(scientific.baseline.sum, '0')
     assert.equal(scientific.delta, '0')
     assert.deepEqual(empty.baseline, { sum: null, observed: 0, blank: 4 })
@@ -1265,6 +1265,84 @@ try {
       ])
       return true
     })
+  })
+
+  await check('numeric policies catch lost observations hidden by unchanged totals and business keys', async () => {
+    const directory = path.join(workDir, 'numeric observations')
+    await fs.mkdir(directory)
+    const file = name => path.join(directory, name)
+    const manifest = { id: 'quality-observations', templateId: 'supplier-quality', variants: [{ id: 'review', csv: 'source.csv' }] }
+    await fs.writeFile(file('manifest.json'), JSON.stringify(manifest))
+    const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory })).stdout)
+    const quality = (supplier, downtime) => `2026-01-01,${supplier},East,1,100,${downtime}`
+    const setRows = (...rows) => fs.writeFile(file('source.csv'),
+      'Period,Supplier,Plant,Defects,ObservedUnits,DowntimeMinutes\n' + rows.join('\n') + '\n')
+    const a = 'PRIVATE-alpha-supplier', b = 'PRIVATE-beta-supplier', c = 'PRIVATE-gamma-supplier'
+    await setRows(quality(a, 90), quality(b, 0), quality(c, ''))
+    await run('batch', 'manifest.json', '--output', 'last', '--no-validate')
+    const prior = await run('verify-output', 'last')
+    await setRows(quality(a, ''), quality(b, 0), quality(c, 90))
+    await run('batch', 'manifest.json', '--output', 'with-gap', '--no-validate')
+
+    const key = { table: 'Quality', columns: ['Period', 'Supplier', 'Plant'] }
+    const limit = { column: 'DowntimeMinutes', maxAbsoluteDelta: '0', maxClearedValues: 0 }
+    const rowKeys = totals => [{ ...key, numericTotals: totals }]
+    const compare = async (config, candidate = 'with-gap') => {
+      await fs.writeFile(file('keys.json'), JSON.stringify(config))
+      return run('compare-output', 'last', candidate, '--expect-data-only', '--row-keys', 'keys.json', '--max-removed-key-percent', '0')
+    }
+    await assert.rejects(compare(rowKeys([limit])), error => {
+      assert.equal(error.code, 1)
+      const result = JSON.parse(error.stdout)
+      const [table] = result.keyedTables
+      const [column] = table.numericTotals
+      assert.equal(table.removed, 0)
+      assert.deepEqual(column.baseline, column.candidate)
+      assert.equal(column.delta, '0')
+      assert.equal(column.clearedValues, 1)
+      assert.equal(column.filledValues, 1)
+      assert.equal(result.numericIssues[0].code, 'numeric-cleared-values-limit')
+      assert.doesNotMatch(error.stdout, /PRIVATE-(?:alpha|beta|gamma)-supplier/)
+      return true
+    })
+    const accepted = await compare(rowKeys([{ ...limit, maxClearedValues: 1 }]))
+    assert.equal(accepted.ok, true)
+
+    const job = { manifestPath: 'manifest.json', baselineDir: 'last', baselineReceiptSha256: prior.receiptSha256,
+      outputDir: 'blocked', policy: { maxRemovedKeyPercent: 0, rowKeys: rowKeys([limit]) } }
+    await fs.writeFile(file('job.json'), JSON.stringify(job))
+    await assert.rejects(run('refresh', 'job.json'), error => {
+      assert.equal(error.code, 1)
+      const { phase, review } = JSON.parse(error.stdout)
+      assert.equal(phase, 'review')
+      assert.match(review.reviewMarkdown, /Numeric observation changes/)
+      assert.match(review.reviewMarkdown, /numeric-cleared-values-limit/)
+      return true
+    })
+    await assert.rejects(fs.access(file('blocked')), { code: 'ENOENT' })
+
+    await setRows(quality(a, ''), quality(b, ''), quality(c, 91), quality('New supplier', ''))
+    await run('batch', 'manifest.json', '--output', 'other-drift', '--no-validate')
+    await assert.rejects(compare(rowKeys([limit]), 'other-drift'), error => {
+      const result = JSON.parse(error.stdout)
+      const [table] = result.keyedTables
+      assert.equal(table.added, 1)
+      assert.equal(table.numericTotals[0].clearedValues, 2)
+      assert.deepEqual(result.numericIssues.map(issue => issue.code), ['numeric-delta-limit', 'numeric-cleared-values-limit'])
+      return true
+    })
+    for (const [config, pattern] of [
+      [[{ ...key, numericTotal: [limit] }], /Unknown row key option: numericTotal/],
+      [rowKeys([{ column: limit.column, maxCleardValues: 0 }]), /Unknown numericTotals option.*maxCleardValues/],
+      [rowKeys([{ ...limit, maxClearedValues: 0.5 }]), /must be a nonnegative integer/],
+    ]) {
+      await assert.rejects(compare(config), error => {
+        assert.equal(error.code, 1)
+        assert.match(JSON.parse(error.stdout).error, pattern)
+        return true
+      })
+    }
+    assert.equal((await run('verify-output', 'last')).receiptSha256, prior.receiptSha256)
   })
 
   await check('static DAX traces cross-table paths without counting comments, strings or ambiguous columns', async () => {

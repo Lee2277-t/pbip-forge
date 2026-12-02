@@ -85,8 +85,15 @@ export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
       `${entry.candidatePath ?? entry.baselinePath ?? entry.table} [${total.column}]`, total.baseline?.sum ?? 'Unavailable',
       total.candidate?.sum ?? 'Unavailable', total.delta ?? 'Unavailable',
       total.baseline && `${total.baseline.blank} → ${total.candidate.blank}`, total.maxAbsoluteDelta,
-      total.issue ?? (total.maxAbsoluteDelta === undefined ? 'Reported' : 'Passed'),
+      total.issues?.join(', ') ?? total.issue ?? (total.maxAbsoluteDelta === undefined ? 'Reported' : 'Passed'),
     ])
+  )))
+  table(lines, 'Numeric observation changes', ['Table or column', 'Cleared', 'Filled', 'Maximum cleared', 'Outcome'], keyed.flatMap(entry => (
+    (entry.numericTotals ?? [])
+      .filter(total => total.status === 'compared' && (total.clearedValues || total.filledValues || total.maxClearedValues !== undefined))
+      .map(total => [`${entry.candidatePath ?? entry.baselinePath ?? entry.table} [${total.column}]`, total.clearedValues,
+        total.filledValues, total.maxClearedValues,
+        total.issues?.includes('numeric-cleared-values-limit') ? 'Blocked' : total.maxClearedValues === undefined ? 'Reported' : 'Passed'])
   )))
   const files = result.files ?? []
   table(lines, 'Whole rows', ['Relative table file', 'Retained', 'Added', 'Removed', 'Outcome'], files

@@ -2,6 +2,7 @@ import { compareNumericTotals, normalizeNumericTotals } from './numeric-totals.m
 import { ForgeError, isObject } from './util.mjs'
 
 const scalar = /^(?:null|true|false|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|"(?:[^"]|"")*"|#date\(\d+, \d+, \d+\)|#datetime\(\d+, \d+, \d+, \d+, \d+, \d+\))$/
+const rowKeyFields = new Set(['table', 'columns', 'numericTotals'])
 
 export function normalizeRowKeys(value) {
   if (value === undefined) return new Map()
@@ -9,6 +10,8 @@ export function normalizeRowKeys(value) {
   const keys = new Map()
   for (const entry of value) {
     if (!isObject(entry)) throw new ForgeError('Each row key must be an object with table and columns')
+    const unknown = Object.keys(entry).find(key => !rowKeyFields.has(key))
+    if (unknown !== undefined) throw new ForgeError(`Unknown row key option: ${unknown}`)
     const { table, columns, numericTotals } = entry
     if (typeof table !== 'string' || !table.trim()) throw new ForgeError('Each row key requires a table name')
     if (!Array.isArray(columns) || !columns.length || columns.some(column => typeof column !== 'string' || !column.trim())

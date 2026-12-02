@@ -443,7 +443,7 @@ async function main() {
           for (const total of entry.numericTotals ?? []) {
             if (total.status === 'unavailable') continue
             const { baseline, candidate, delta } = total
-            console.log(`  ${total.column}: ${baseline.sum ?? 'unavailable'} → ${candidate.sum ?? 'unavailable'} (Δ ${delta ?? 'unavailable'}, blanks ${baseline.blank} → ${candidate.blank})`)
+            console.log(`  ${total.column}: ${baseline.sum ?? 'unavailable'} → ${candidate.sum ?? 'unavailable'} (Δ ${delta ?? 'unavailable'}, blanks ${baseline.blank} → ${candidate.blank}, ${total.clearedValues} cleared, ${total.filledValues} filled)`)
           }
         }
       }

@@ -155,14 +155,14 @@ CLI 读取 JSON 文件，Codex 或 DSH 将同一数组传给 `rowKeys`。`keyedT
 
 ### 数值总计与变化门槛
 
-在同一份 `rowKeys` 配置里，可给内嵌数值列添加 `numericTotals`。下面检查缺陷数总计的绝对变化最多为 2，同时报告停机数据的覆盖情况。
+在同一份 `rowKeys` 配置里，可给内嵌数值列添加 `numericTotals`。下面允许缺陷数总计变化最多 2，并要求原本有记录的停机时长继续保留观测值。
 
 ```json
 [
   {
     "table": "Quality",
     "columns": ["Period", "Supplier", "Plant"],
-    "numericTotals": [{ "column": "Defects", "maxAbsoluteDelta": "2" }, { "column": "DowntimeMinutes" }]
+    "numericTotals": [{ "column": "Defects", "maxAbsoluteDelta": "2" }, { "column": "DowntimeMinutes", "maxClearedValues": 0 }]
   }
 ]
 ```
@@ -170,6 +170,8 @@ CLI 读取 JSON 文件，Codex 或 DSH 将同一数组传给 `rowKeys`。`keyedT
 `keyedTables[].numericTotals` 按工程分别返回前后总计、非空行数、空值行数和净差。总计、净差和门槛以十进制字符串返回。工具精确相加的是工程中已经写出的数值。总计覆盖各版本的整张表，自动纳入新增和移除的行。
 
 已观测到的零计为 `"0"`。整列没有观测值时总计为 `null`。配置 `maxAbsoluteDelta` 后，净差的绝对值超过门槛或任一版无法得到总计，命令返回退出码 `1`，问题见 `numericIssues`。如需保留门槛的全部小数位，请在 JSON 中用普通十进制字符串填写。该检查针对内嵌列的算术总计，DAX 聚合和筛选上下文需单独验收。
+
+`clearedValues` 是同一业务键下由已观测值变为空值的行数，`filledValues` 是由空值变为已观测值的行数。零也是已观测值。`maxClearedValues` 接受非负整数，设置为 `0` 时，任意一条已有观测被清空都会拦截交付，即使全表总计和空值行数保持相同。新增记录的空值计入整表摘要，记录消失由 `maxRemovedKeyPercent` 检查。JSON 和 Markdown 复核只展示计数。Codex、DSH 与 CLI 的 `refresh` 或 `compare-output` 共用这份配置。
 
 ### 度量值与报表属性
 

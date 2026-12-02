@@ -362,15 +362,16 @@ async function compareDeliveries(args) {
         }
       }
     }
-    const numericIssues = (keyedTables ?? []).flatMap(entry => (entry.numericTotals ?? []).flatMap(total => (
-      total.issue ? [{ table: entry.table, path: entry.candidatePath ?? entry.baselinePath, column: total.column, code: total.issue }] : []
-    )))
+    const numericIssues = (keyedTables ?? []).flatMap(entry => (entry.numericTotals ?? []).flatMap(total =>
+      (total.issues ?? (total.issue ? [total.issue] : [])).map(code => ({
+        table: entry.table, path: entry.candidatePath ?? entry.baselinePath, column: total.column, code,
+      }))))
     let error
     if (expectDataOnly && retentionWindow?.issues.length) error = retentionWindow.issues[0].message
     else if (keyedTables?.some(entry => entry.status === 'unavailable')) error = 'At least one configured business key could not be compared'
     else if (keyPolicy?.violations.length) error = 'A configured table exceeded the key removal limit'
     else if (rowPolicy?.violations.length) error = 'An existing table exceeded the row removal limit or could not be compared'
-    else if (numericIssues.length) error = 'At least one numeric total could not be checked or exceeded its delta limit'
+    else if (numericIssues.length) error = 'At least one numeric check was unavailable or exceeded its limit'
     else if (expectDataOnly && scope === 'review-required') error = 'The comparison found changes that require review'
     const ok = error === undefined
     return { ok, scope, workflow: baseline.workflow, baseline, candidate, evidence, inputs, files, ...pin,
@@ -425,6 +426,8 @@ export const compareOutputTool = {
             column: { type: 'string', description: 'Exact embedded numeric column name.' },
             maxAbsoluteDelta: { anyOf: [{ type: 'number', minimum: 0 }, { type: 'string' }],
               description: 'Optional inclusive limit on absolute total change, as a nonnegative number or plain decimal string.' },
+            maxClearedValues: { type: 'integer', minimum: 0,
+              description: 'Maximum number of retained business keys whose observed value may become blank.' },
           }, required: ['column'], additionalProperties: false } } },
         required: ['table', 'columns'], additionalProperties: false } },
       maxRemovedKeyPercent: { type: 'number', minimum: 0, maximum: 100,

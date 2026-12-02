@@ -1,5 +1,7 @@
 import { ForgeError, isObject } from './util.mjs'
 
+const numericFields = new Set(['column', 'maxAbsoluteDelta', 'maxClearedValues'])
+
 function decimal(text, exponentAllowed) {
   const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(text)
   if (!match || (!exponentAllowed && match[4] !== undefined)) return undefined
@@ -37,15 +39,19 @@ export function normalizeNumericTotals(value, table) {
     if (!isObject(check) || typeof check.column !== 'string' || !check.column.trim() || columns.has(check.column)) {
       throw new ForgeError(`numericTotals for "${table}" requires distinct column names`)
     }
-    const { column, maxAbsoluteDelta } = check
+    const { column, maxAbsoluteDelta, maxClearedValues } = check
+    const unknown = Object.keys(check).find(key => !numericFields.has(key))
+    if (unknown !== undefined) throw new ForgeError(`Unknown numericTotals option for "${table}[${column}]": ${unknown}`)
     columns.add(column)
-    if (maxAbsoluteDelta === undefined) return { column }
     const limit = typeof maxAbsoluteDelta === 'string' ? decimal(maxAbsoluteDelta, false)
       : typeof maxAbsoluteDelta === 'number' ? decimal(String(maxAbsoluteDelta), true) : undefined
-    if (!limit || limit.coefficient < 0n) {
+    if (maxAbsoluteDelta !== undefined && (!limit || limit.coefficient < 0n)) {
       throw new ForgeError(`maxAbsoluteDelta for "${table}[${column}]" must be a nonnegative number or plain decimal string`)
     }
-    return { column, limit }
+    if (maxClearedValues !== undefined && (!Number.isSafeInteger(maxClearedValues) || maxClearedValues < 0)) {
+      throw new ForgeError(`maxClearedValues for "${table}[${column}]" must be a nonnegative integer`)
+    }
+    return { column, limit, maxClearedValues }
   })
 }
 
@@ -65,23 +71,39 @@ function summarize(rows, position) {
 }
 
 export function compareNumericTotals(checks, schema, baseline, candidate) {
-  return checks.map(({ column, limit }) => {
+  return checks.map(({ column, limit, maxClearedValues }) => {
     const position = schema.findIndex(field => field.name === column)
-    const unavailable = issue => ({ column, status: 'unavailable', issue,
-      ...(limit ? { maxAbsoluteDelta: display(limit) } : {}) })
+    const controls = { ...(limit ? { maxAbsoluteDelta: display(limit) } : {}),
+      ...(maxClearedValues !== undefined ? { maxClearedValues } : {}) }
+    const unavailable = issue => ({ column, status: 'unavailable', issue, ...controls })
     if (position < 0) return unavailable('missing-numeric-column')
     if (!['Int64.Type', 'number'].includes(schema[position].type)) return unavailable('non-numeric-column')
     const before = summarize(baseline, position)
     const after = candidate === baseline ? before : summarize(candidate, position)
     if (!before || !after) return unavailable('unsupported-numeric-value')
     const delta = before.exact && after.exact ? combine(after.exact, before.exact, -1n) : null
-    const result = { column, status: 'compared', baseline: before.summary, candidate: after.summary,
-      delta: delta ? display(delta) : null }
-    if (!limit) return result
-    result.maxAbsoluteDelta = display(limit)
-    if (!delta) return { ...result, issue: 'numeric-total-unavailable' }
-    const absolute = { ...delta, coefficient: delta.coefficient < 0n ? -delta.coefficient : delta.coefficient }
-    if (combine(absolute, limit, -1n).coefficient > 0n) return { ...result, issue: 'numeric-delta-limit' }
-    return result
+    let clearedValues = 0
+    let filledValues = 0
+    if (baseline !== candidate) {
+      for (const [key, oldRow] of baseline) {
+        const newRow = candidate.get(key)
+        if (!newRow) continue
+        const oldBlank = oldRow[position] === 'null'
+        const newBlank = newRow[position] === 'null'
+        if (oldBlank && !newBlank) filledValues++
+        if (!oldBlank && newBlank) clearedValues++
+      }
+    }
+    const issues = []
+    if (limit) {
+      if (!delta) issues.push('numeric-total-unavailable')
+      else {
+        const absolute = { ...delta, coefficient: delta.coefficient < 0n ? -delta.coefficient : delta.coefficient }
+        if (combine(absolute, limit, -1n).coefficient > 0n) issues.push('numeric-delta-limit')
+      }
+    }
+    if (maxClearedValues !== undefined && clearedValues > maxClearedValues) issues.push('numeric-cleared-values-limit')
+    return { column, status: 'compared', baseline: before.summary, candidate: after.summary, delta: delta ? display(delta) : null,
+      clearedValues, filledValues, ...controls, ...(issues.length ? { issue: issues[0], issues } : {}) }
   })
 }

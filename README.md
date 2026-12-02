@@ -79,7 +79,7 @@ node bin/pbip-forge.mjs compare-output reports-previous reports-current --expect
 
 对历史数据更正频繁的流程，可通过 `--row-keys` 指定复合业务键，区分同一记录的值更新和业务键消失。模板目录返回 `input.keyColumns`，便于 Agent 配置。 [按业务键核对更新](docs/WORKFLOW-VERIFICATION.md#按业务键核对更新)
 
-同一份配置也可为关键数值列设置 `numericTotals`，核对总计、空值和允许的总计变化。 [数值总计与门槛](docs/WORKFLOW-VERIFICATION.md#数值总计与变化门槛)
+同一份配置也可为关键数值列设置 `numericTotals`，核对总计变化，并按业务键检查已观测数值是否被清空。复核结果汇总影响行数。 [数值总计与门槛](docs/WORKFLOW-VERIFICATION.md#数值总计与变化门槛)
 
 [验收场景与 GitHub 同类对照](docs/WORKFLOW-VERIFICATION.md)
 
