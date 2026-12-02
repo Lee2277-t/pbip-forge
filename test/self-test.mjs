@@ -234,9 +234,39 @@ try {
     await assert.rejects(() => buildProject({ spec }, { outputDir: workDir }), /already exists/)
   })
 
-  await check('overwrite: true replaces the project', async () => {
-    const again = await buildProject({ spec: { ...spec, overwrite: true } }, { outputDir: workDir })
+  await check('failed overwrites keep the previous project and successful overwrites replace it', async () => {
+    const before = await treeBytes(workDir)
+    const bad = { ...spec, pages: [{ title: 'P', visuals: [{ type: 'card', values: ['Sales[Nope]'] }] }] }
+    const options = { outputDir: workDir, overwrite: true }
+    await assert.rejects(buildProject({ spec: bad }, options), /Nope/)
+    assert.deepEqual(await treeBytes(workDir), before)
+    await assert.rejects(buildProject({ spec: { ...spec, theme: 'missing-theme.json' } }, options), /missing-theme/)
+    assert.deepEqual(await treeBytes(workDir), before)
+    if (process.env.PBIP_FORGE_TMDL_DIR) {
+      const invalidModel = { ...spec.model, roles: [{ ...spec.model.roles[0], modelPermission: 'invalidPermission' }] }
+      const failed = await buildProject({ spec: { ...spec, model: invalidModel } }, options)
+      assert.equal(failed.ok, false)
+      assert.equal(failed.validation.tmdl.status, 'failed')
+      assert.deepEqual(await treeBytes(workDir), before)
+    }
+    assert.ok((await fs.readdir(workDir)).every(name => !name.startsWith('.pbip-forge-')))
+    const again = await buildProject({ spec: { ...spec, overwrite: true, pages: [{ title: 'Replacement' }] } }, { outputDir: workDir })
     assert.equal(again.ok, true)
+    assert.equal(again.summary.pages, 1)
+    assert.equal((await validateProject(again.project)).pages, 1)
+  })
+
+  await check('concurrent builds do not interleave artifacts or overwrite without permission', async () => {
+    const outputDir = path.join(workDir, 'parallel-build')
+    const options = { outputDir, validate: false }
+    const results = await Promise.allSettled([buildProject({ spec }, options), buildProject({ spec }, options)])
+    const [winner] = results.filter(result => result.status === 'fulfilled')
+    const rejected = results.filter(result => result.status === 'rejected')
+    assert.equal(rejected.length, 1)
+    assert.match(rejected[0].reason.message, /already exists|is publishing/)
+    assert.ok(winner.value.ok)
+    assert.equal((await validateProject(winner.value.project)).ok, true)
+    assert.equal((await fs.readdir(outputDir)).length, 3)
   })
 
   await check('rejects a visual field that does not exist', async () => {
@@ -512,8 +542,9 @@ try {
     const dsh = async (name, args) => JSON.parse(await native.get(name).execute(args))
     const batch = 'powerbi_batch'
     const compare = 'powerbi_compare_output'
+    const retention = 'powerbi_retention'
     const { tools } = await rpc('tools/list')
-    for (const name of [batch, compare]) {
+    for (const name of [batch, compare, retention]) {
       const discovered = tools.find(tool => tool.name === name)
       assert.ok(discovered)
       assert.deepEqual(discovered.inputSchema, native.get(name)?.parameters)
@@ -524,6 +555,20 @@ try {
       assert.equal(preflight.ok, true, preflight.error)
       assert.deepEqual(preflight.variants.map(({ id }) => id), ['north', 'south', 'west'])
       const outputDir = path.join(workDir, host, 'batch')
+      const misspelled = await call(batch, { manifestPath, outputDir, dryrun: true })
+      assert.equal(misspelled.ok, false)
+      assert.match(misspelled.error, /Unknown batch option: dryrun/)
+      const events = {
+        eventsPath: path.join(examples, 'retention-events.csv'), cohortFrom: '2026-02-02', observedBefore: '2026-03-10',
+        outputDir: path.join(workDir, host, 'retention'),
+      }
+      const retentionTypo = await call(retention, { ...events, dryrun: true })
+      assert.equal(retentionTypo.ok, false)
+      assert.match(retentionTypo.error, /Unknown retention option: dryrun/)
+      const retentionType = await call(retention, { ...events, requireTmdl: 'false' })
+      assert.equal(retentionType.ok, false)
+      assert.match(retentionType.error, /must be booleans/)
+      assert.equal((await call(retention, { ...events, dryRun: true })).dryRun, true)
       for (const dryRun of [true, false]) {
         const invalid = await call(batch, { manifest, dryRun, outputDir })
         assert.equal(invalid.ok, false)

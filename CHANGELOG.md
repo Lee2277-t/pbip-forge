@@ -8,6 +8,8 @@
 - Release comparison with delivery receipts, row and business-key reconciliation, numeric controls, and static DAX impact tracing.
 - Markdown review reports for humans and GitHub Actions, through the CLI, Codex MCP, and the DSH plugin.
 - A release asset build that packages committed source and seven synthetic starter reports.
+- Project replacement stages and validates the new files before touching the previous project. A failure during publication restores the previous files, and concurrent Forge builds cannot interleave their output.
+- Batch and retention tools reject unknown request options, including a misspelled `dryRun`, before creating output.
 
 ## 1.0.2 — 2026-11-18
 

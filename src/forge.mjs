@@ -1,4 +1,4 @@
-import { readFile, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 import {
   ForgeError, ensureDir, isBlank, isObject, projectIds, safeFileBase, writeJson,
@@ -349,15 +349,6 @@ export async function loadSpec({ spec, specPath }) {
   return { spec: parseSpecValue(text, `Spec file "${file}"`), specPath: file }
 }
 
-async function pathExists(target) {
-  try {
-    await stat(target)
-    return true
-  } catch {
-    return false
-  }
-}
-
 function resolveOutput(spec, options, specPath) {
   let output = options.outputDir ?? spec.outputDir
   let explicitFile
@@ -384,6 +375,69 @@ function validProjectName(base) {
   if (/[\\/]/.test(base)) throw new ForgeError('Project name cannot contain path separators')
 }
 
+async function projectArtifacts(files, overwrite) {
+  const existing = []
+  for (const file of files) {
+    try {
+      await lstat(file)
+      existing.push(file)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+  if (existing.length && !overwrite) {
+    throw new ForgeError(`Output already exists: ${existing.join(', ')}. Pass "overwrite": true to replace it.`, existing)
+  }
+  return existing
+}
+
+async function publishProject(target, files, stage, overwrite, warnings) {
+  const lockId = projectIds('publish').shortId(path.basename(target.pbip).toLowerCase())
+  const lock = path.join(target.outputDir, `.pbip-forge-lock-${lockId}`)
+  try {
+    await mkdir(lock)
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new ForgeError(`Another build is publishing \"${target.base}\". Retry once it finishes.`)
+    throw error
+  }
+
+  let backup
+  let keepBackup = false
+  const displaced = []
+  const installed = []
+  const localPath = (directory, file) => path.join(directory, path.basename(file))
+  try {
+    const existing = await projectArtifacts(files, overwrite)
+    if (existing.length) {
+      backup = await mkdtemp(path.join(target.outputDir, '.pbip-forge-backup-'))
+      for (const file of existing.reverse()) {
+        await rename(file, localPath(backup, file))
+        displaced.push(file)
+      }
+    }
+    for (const file of files) {
+      await rename(localPath(stage, file), file)
+      installed.push(file)
+    }
+  } catch (error) {
+    const rollbackErrors = []
+    const restore = (from, to) => rename(from, to).catch(issue => rollbackErrors.push(issue.message))
+    for (const file of installed.reverse()) await restore(file, localPath(stage, file))
+    for (const file of displaced.reverse()) await restore(localPath(backup, file), file)
+    if (rollbackErrors.length) {
+      keepBackup = true
+      const recovery = backup ? ` Recover the remaining previous files from ${backup}.` : ''
+      throw new ForgeError(`Project publication failed and could not be fully rolled back.${recovery}`, [error.message, ...rollbackErrors])
+    }
+    throw error
+  } finally {
+    if (backup && !keepBackup) {
+      await rm(backup, { recursive: true, force: true }).catch(error => warnings.push(`Could not remove ${backup}: ${error.message}`))
+    }
+    await rmdir(lock).catch(error => warnings.push(`Could not remove ${lock}: ${error.message}`))
+  }
+}
+
 export async function buildProject(input, options = {}) {
   const { spec, specPath } = await loadSpec(input)
   const warnings = []
@@ -393,21 +447,8 @@ export async function buildProject(input, options = {}) {
   validProjectName(target.base)
 
   const overwrite = options.overwrite === true || spec.overwrite === true
-  const existing = []
-  for (const candidate of [target.pbip, target.reportDir, target.modelDir]) {
-    if (await pathExists(candidate)) existing.push(candidate)
-  }
-  if (existing.length > 0 && !overwrite) {
-    throw new ForgeError(
-      `Output already exists: ${existing.join(', ')}. Pass "overwrite": true to replace it.`,
-      existing,
-    )
-  }
-  if (existing.length > 0) {
-    for (const candidate of existing) await rm(candidate, { recursive: true, force: true })
-  }
-
-  await ensureDir(target.outputDir)
+  const files = [target.modelDir, target.reportDir, target.pbip]
+  await projectArtifacts(files, overwrite)
 
   const index = makeModelIndex(project.model)
   const reportErrors = validateReportSpec(project.report, index)
@@ -415,43 +456,44 @@ export async function buildProject(input, options = {}) {
     throw new ForgeError(`Report validation failed:\n- ${reportErrors.join('\n- ')}`, reportErrors)
   }
 
-  const modelSummary = await buildSemanticModel({
-    dir: target.modelDir,
-    projectName: target.base,
-    model: project.model,
-    logicalId: ids.uuid('semantic-model'),
-  })
+  await ensureDir(target.outputDir)
+  const stage = await mkdtemp(path.join(target.outputDir, '.pbip-forge-stage-'))
+  const [stagedModel, stagedReport, stagedPbip] = files.map(file => path.join(stage, path.basename(file)))
+  let modelSummary, reportSummary, validation
+  try {
+    modelSummary = await buildSemanticModel({
+      dir: stagedModel, projectName: target.base, model: project.model, logicalId: ids.uuid('semantic-model'),
+    })
+    reportSummary = await buildReport({
+      dir: stagedReport, projectName: target.base, report: project.report, index,
+      baseDir: specPath ? path.dirname(specPath) : target.outputDir, ids,
+    })
+    warnings.push(...reportSummary.warnings)
+    await writeJson(stagedPbip, {
+      $schema: PBIP_SCHEMA,
+      version: '1.0',
+      artifacts: [{ report: { path: path.basename(target.reportDir) } }],
+      settings: { enableAutoRecovery: true },
+    })
 
-  const reportSummary = await buildReport({
-    dir: target.reportDir,
-    projectName: target.base,
-    report: project.report,
-    index,
-    baseDir: specPath ? path.dirname(specPath) : target.outputDir,
-    ids,
-  })
-  warnings.push(...reportSummary.warnings)
+    validation = options.validate === false
+      ? { tmdl: { status: 'skipped', reason: 'Validation disabled' } }
+      : { tmdl: await validateTmdl(path.join(stagedModel, 'definition')) }
+    if (validation.tmdl.status !== 'failed') await publishProject(target, files, stage, overwrite, warnings)
+  } finally {
+    await rm(stage, { recursive: true, force: true }).catch(error => warnings.push(`Could not remove ${stage}: ${error.message}`))
+  }
 
-  await writeJson(target.pbip, {
-    $schema: PBIP_SCHEMA,
-    version: '1.0',
-    artifacts: [{ report: { path: path.basename(target.reportDir) } }],
-    settings: { enableAutoRecovery: true },
-  })
-
-  const validation = options.validate === false
-    ? { tmdl: { status: 'skipped', reason: 'Validation disabled' } }
-    : { tmdl: await validateTmdl(path.join(target.modelDir, 'definition')) }
-
+  const ok = validation.tmdl.status !== 'failed'
   let opened
-  if (options.open === true) {
+  if (ok && options.open === true) {
     opened = await openInPowerBi(target.pbip)
     if (!opened.opened) warnings.push(`Could not open Power BI Desktop automatically: ${opened.reason}`)
   }
 
-  const ok = validation.tmdl.status !== 'failed' && reportErrors.length === 0
   return {
     ok,
+    ...(!ok ? { error: `TMDL validation failed: ${validation.tmdl.error}` } : {}),
     project: target.pbip,
     projectDir: target.outputDir,
     reportDir: target.reportDir,
@@ -469,11 +511,11 @@ export async function buildProject(input, options = {}) {
     validation,
     ...(opened ? { opened } : {}),
     warnings,
-    next: [
+    next: ok ? [
       'Open the .pbip file in Power BI Desktop to view the report.',
       'In Power BI Desktop, use File > Save as to produce a .pbix if you need one.',
       'Publish the report to a Fabric workspace when it is ready.',
-    ],
+    ] : [],
   }
 }
 

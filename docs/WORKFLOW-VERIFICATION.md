@@ -29,6 +29,10 @@ node bin/pbip-forge.mjs verify-output "<批量或留存输出目录>" --json
 
 校验覆盖目录内文件的字节与增删，包括 Power BI Desktop 新增的本地文件。交付前可在未打开过的副本上核对。若要验证来源，将清单与发送方单独提供的受信副本比较。模型和字段校验使用 `validate --require-tmdl`，原生交互和 DAX 结果需要另行验证。
 
+单工程覆盖（`build --overwrite` 或 `powerbi_create` 的 `overwrite: true`）先在临时目录生成模型和报表。生成或 TMDL 校验失败时，已有工程保留。替换阶段遇到文件被占用等错误时，工具会尝试恢复已移动的文件，并在恢复失败时报告备份位置。
+
+Codex 和 DSH 调用 `powerbi_batch` 或 `powerbi_retention` 时，请传入布尔值 `dryRun: true` 做预检。工具会在写入前报出拼错或未知的请求参数。
+
 ## 两版交付核对
 
 每次例行更新写到一个新目录，保留相同的批次 ID 和变体 ID。将上一版传为基准，新交付传为候选。命令验证两份目录后按输入 ID 和相对文件路径列出增删与修改。内嵌数据表的变化会附带前后行数。Agent 可以用 `powerbi_compare_output`，参数为 `baselineDir`、`candidateDir` 和可选的 `expectDataOnly`。

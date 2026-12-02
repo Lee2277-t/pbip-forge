@@ -281,6 +281,8 @@ export const batchTool = {
 export async function runBatchTool(args) {
   try {
     if (!isObject(args)) throw new ForgeError('Provide a batch request object')
+    const unknown = Object.keys(args).find(key => !Object.hasOwn(batchTool.inputSchema.properties, key))
+    if (unknown !== undefined) throw new ForgeError(`Unknown batch option: ${unknown}`)
     const { manifestPath, manifest, outputDir, dryRun = false, requireTmdl = false } = args
     if ((manifestPath === undefined) === (manifest === undefined)) {
       throw new ForgeError('Provide exactly one of manifestPath or manifest')

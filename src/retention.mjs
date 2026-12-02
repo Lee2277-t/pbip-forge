@@ -6,7 +6,7 @@ import { mapCsvColumns } from './csv-column-map.mjs'
 import { dateToIso, INLINE_ROW_LIMIT, parseDateValue, parseDelimited } from './data.mjs'
 import { templateCatalog } from './templates.mjs'
 import { RECEIPT_FILE, writeBuildReceipt } from './receipt.mjs'
-import { ForgeError, writeJson } from './util.mjs'
+import { ForgeError, isObject, writeJson } from './util.mjs'
 
 const DAY = 86_400_000
 const FIELDS = ['UserId', 'EventDate', 'Channel']
@@ -125,7 +125,14 @@ async function aggregate(eventsPath, from, before, columnMap) {
   }
 }
 
-export async function buildRetention({ eventsPath, cohortFrom, observedBefore, outputDir, dryRun, requireTmdl, columnMap }) {
+export async function buildRetention(args) {
+  if (!isObject(args)) throw new ForgeError('Provide a retention request object')
+  const unknown = Object.keys(args).find(key => !Object.hasOwn(retentionTool.inputSchema.properties, key))
+  if (unknown !== undefined) throw new ForgeError(`Unknown retention option: ${unknown}`)
+  const { eventsPath, cohortFrom, observedBefore, outputDir, dryRun = false, requireTmdl = false, columnMap } = args
+  if (typeof dryRun !== 'boolean' || typeof requireTmdl !== 'boolean') {
+    throw new ForgeError('dryRun and requireTmdl must be booleans')
+  }
   if (typeof eventsPath !== 'string' || !eventsPath.trim()) throw new ForgeError('Provide an event CSV path')
   const from = day(cohortFrom)
   const before = day(observedBefore)
