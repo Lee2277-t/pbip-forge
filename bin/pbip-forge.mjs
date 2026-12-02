@@ -444,6 +444,10 @@ async function main() {
             if (total.status === 'unavailable') continue
             const { baseline, candidate, delta } = total
             console.log(`  ${total.column}: ${baseline.sum ?? 'unavailable'} → ${candidate.sum ?? 'unavailable'} (Δ ${delta ?? 'unavailable'}, blanks ${baseline.blank} → ${candidate.blank}, ${total.clearedValues} cleared, ${total.filledValues} filled)`)
+            if (total.rowDelta) {
+              const { comparedRows, exceededRows, largestAbsoluteDelta } = total.rowDelta
+              console.log(`    ${comparedRows} paired values, ${exceededRows} over ${total.maxAbsoluteRowDelta}, largest absolute change ${largestAbsoluteDelta ?? 'unavailable'}`)
+            }
           }
         }
       }

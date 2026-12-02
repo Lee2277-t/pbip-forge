@@ -53,6 +53,7 @@ The threshold is per existing table and counts an edited record as one removal a
 To allow updates while protecting existing business keys, set `rowKeys` with the table's
 key columns and `maxRemovedKeyPercent: 0`. For built-in templates use `input.keyColumns`.
 For a numeric column whose observed values must remain present, add it to `numericTotals` and set `maxClearedValues: 0`.
+Set `maxAbsoluteRowDelta` on a numeric control when each retained key must stay within a per-record limit, even if opposing changes cancel in the total.
 When engine verification is required, use `requireTmdl: true` for `powerbi_batch`
 generation or `--require-tmdl` with `batch` or `validate`. Check that
 `validation.tmdl.status` is `passed`.

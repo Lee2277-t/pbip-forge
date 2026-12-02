@@ -1345,6 +1345,74 @@ try {
     assert.equal((await run('verify-output', 'last')).receiptSha256, prior.receiptSha256)
   })
 
+  await check('per-key numeric limits detect offsetting changes and enforce exact decimal boundaries', async () => {
+    const directory = path.join(workDir, 'per-key numeric changes')
+    await fs.mkdir(directory)
+    const file = name => path.join(directory, name)
+    const manifest = { id: 'quality-per-key', templateId: 'supplier-quality', variants: [{ id: 'review', csv: 'source.csv' }] }
+    await fs.writeFile(file('manifest.json'), JSON.stringify(manifest))
+    const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory })).stdout)
+    const setRows = (a, b, c = '') => fs.writeFile(file('source.csv'), 'Period,Supplier,Plant,Defects,ObservedUnits,DowntimeMinutes\n'
+      + `2026-01-01,PRIVATE-supplier-a,East,1,100,${a}\n2026-01-01,PRIVATE-supplier-b,East,1,100,${b}\n2026-01-01,PRIVATE-supplier-c,East,1,100,${c}\n`)
+    const build = name => run('batch', 'manifest.json', '--output', name, '--no-validate')
+    await setRows('40.1', '60.2')
+    await build('baseline')
+    const baseline = await run('verify-output', 'baseline')
+    await setRows('40.4', '59.9')
+    await build('balanced')
+    const rowKeys = limit => [{ table: 'Quality', columns: ['Period', 'Supplier', 'Plant'], numericTotals: [{
+      column: 'DowntimeMinutes', maxAbsoluteDelta: '0', maxAbsoluteRowDelta: limit,
+    }] }]
+    const compare = async (limit, candidate = 'balanced') => {
+      await fs.writeFile(file('keys.json'), JSON.stringify(rowKeys(limit)))
+      return run('compare-output', 'baseline', candidate, '--expect-data-only', '--row-keys', 'keys.json', '--max-removed-key-percent', '0')
+    }
+    const accepted = await compare('0.3')
+    const [total] = accepted.keyedTables[0].numericTotals
+    assert.equal(total.delta, '0')
+    assert.deepEqual(total.rowDelta, { comparedRows: 2, exceededRows: 0, largestAbsoluteDelta: '0.3' })
+    const identical = await compare(0, 'baseline')
+    assert.deepEqual(identical.keyedTables[0].numericTotals[0].rowDelta, { comparedRows: 2, exceededRows: 0, largestAbsoluteDelta: '0' })
+
+    const below = '0.299999999999999999999'
+    await assert.rejects(compare(below), error => {
+      assert.equal(error.code, 1)
+      const report = JSON.parse(error.stdout)
+      assert.deepEqual(report.keyedTables[0].numericTotals[0].rowDelta, { comparedRows: 2, exceededRows: 2, largestAbsoluteDelta: '0.3' })
+      assert.equal(report.keyedTables[0].numericTotals[0].maxAbsoluteRowDelta, below)
+      assert.deepEqual(report.numericIssues.map(issue => issue.code), ['numeric-row-delta-limit'])
+      assert.doesNotMatch(error.stdout, /PRIVATE-supplier/)
+      return true
+    })
+
+    const job = { manifestPath: 'manifest.json', baselineDir: 'baseline', baselineReceiptSha256: baseline.receiptSha256,
+      outputDir: 'blocked', policy: { maxRemovedKeyPercent: 0, rowKeys: rowKeys(below) } }
+    await fs.writeFile(file('job.json'), JSON.stringify(job))
+    await assert.rejects(run('refresh', 'job.json'), error => {
+      assert.equal(error.code, 1)
+      const result = JSON.parse(error.stdout)
+      assert.equal(result.phase, 'review')
+      assert.match(result.review.reviewMarkdown, /Per-key numeric changes/)
+      assert.match(result.review.reviewMarkdown, /numeric-row-delta-limit/)
+      return true
+    })
+    await assert.rejects(fs.access(file('blocked')), { code: 'ENOENT' })
+
+    await setRows('', '', '100.3')
+    await build('no-overlap')
+    await assert.rejects(compare('0.3', 'no-overlap'), error => {
+      const result = JSON.parse(error.stdout)
+      assert.deepEqual(result.numericIssues.map(issue => issue.code), ['numeric-row-delta-unavailable'])
+      assert.deepEqual(result.keyedTables[0].numericTotals[0].rowDelta, { comparedRows: 0, exceededRows: 0, largestAbsoluteDelta: null })
+      return true
+    })
+    await assert.rejects(compare('-0.01'), error => {
+      assert.match(JSON.parse(error.stdout).error, /maxAbsoluteRowDelta.*nonnegative/)
+      return true
+    })
+    assert.equal((await run('verify-output', 'baseline')).receiptSha256, baseline.receiptSha256)
+  })
+
   await check('static DAX traces cross-table paths without counting comments, strings or ambiguous columns', async () => {
     const source = readMeasureTable([
       "table 'QA''s Measures'",

@@ -19,6 +19,7 @@
 - Guarded refresh can ingest event exports and deliver updated cohort retention reports under the same business checks.
 - Event-retention receipts record the observation window. Guarded refresh blocks a rewound cutoff or a changed cohort start, even when report files are identical.
 - Numeric policy can limit cleared observations on retained business keys. Review lists cleared and filled counts and rejects misspelled nested policy options.
+- Numeric policy can cap the absolute value change per retained key, with exact decimal comparison and a portable summary of above-limit rows.
 
 ## 1.0.2 — 2026-11-18
 

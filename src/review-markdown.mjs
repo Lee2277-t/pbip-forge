@@ -95,6 +95,13 @@ export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
         total.filledValues, total.maxClearedValues,
         total.issues?.includes('numeric-cleared-values-limit') ? 'Blocked' : total.maxClearedValues === undefined ? 'Reported' : 'Passed'])
   )))
+  table(lines, 'Per-key numeric changes', ['Table or column', 'Compared rows', 'Over limit', 'Largest absolute change', 'Limit', 'Outcome'], keyed.flatMap(entry => (
+    (entry.numericTotals ?? []).filter(total => total.rowDelta).map(total => [
+      `${entry.candidatePath ?? entry.baselinePath ?? entry.table} [${total.column}]`, total.rowDelta.comparedRows,
+      total.rowDelta.exceededRows, total.rowDelta.largestAbsoluteDelta, total.maxAbsoluteRowDelta,
+      !total.rowDelta.comparedRows ? 'Unavailable' : total.rowDelta.exceededRows ? 'Blocked' : 'Passed',
+    ])
+  )))
   const files = result.files ?? []
   table(lines, 'Whole rows', ['Relative table file', 'Retained', 'Added', 'Removed', 'Outcome'], files
     .filter(file => file.rowChanges).map(file => [file.path, file.rowChanges.retained, file.rowChanges.added,

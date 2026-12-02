@@ -428,6 +428,8 @@ export const compareOutputTool = {
               description: 'Optional inclusive limit on absolute total change, as a nonnegative number or plain decimal string.' },
             maxClearedValues: { type: 'integer', minimum: 0,
               description: 'Maximum number of retained business keys whose observed value may become blank.' },
+            maxAbsoluteRowDelta: { anyOf: [{ type: 'number', minimum: 0 }, { type: 'string' }],
+              description: 'Inclusive absolute change limit for each retained key with a numeric value in both deliveries.' },
           }, required: ['column'], additionalProperties: false } } },
         required: ['table', 'columns'], additionalProperties: false } },
       maxRemovedKeyPercent: { type: 'number', minimum: 0, maximum: 100,

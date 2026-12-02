@@ -173,6 +173,19 @@ CLI 读取 JSON 文件，Codex 或 DSH 将同一数组传给 `rowKeys`。`keyedT
 
 `clearedValues` 是同一业务键下由已观测值变为空值的行数，`filledValues` 是由空值变为已观测值的行数。零也是已观测值。`maxClearedValues` 接受非负整数，设置为 `0` 时，任意一条已有观测被清空都会拦截交付，即使全表总计和空值行数保持相同。新增记录的空值计入整表摘要，记录消失由 `maxRemovedKeyPercent` 检查。JSON 和 Markdown 复核只展示计数。Codex、DSH 与 CLI 的 `refresh` 或 `compare-output` 共用这份配置。
 
+同一个列配置也可设置 `maxAbsoluteRowDelta`，避免不同记录的增减在总计里相互抵消。这个上限应用于两版都存在且都有数值的业务键，接受非负数字或十进制字符串，等于上限时通过。
+
+```json
+{
+  "column": "DowntimeMinutes",
+  "maxAbsoluteDelta": "0",
+  "maxAbsoluteRowDelta": "0.3",
+  "maxClearedValues": 0
+}
+```
+
+此例要求停机总时长保持一致，每个可比较业务键的变化最多为 0.3 分钟，并保留已有观测值。`rowDelta` 给出可比较行数、超限行数与最大绝对变化，省略原始键值和单条记录数值。零条可比较记录时返回 `numeric-row-delta-unavailable`，超过上限时返回 `numeric-row-delta-limit`。
+
 ### 度量值与报表属性
 
 对比结果的 `files[].details` 给出改动位置与标量的前后值。TMDL 度量值由表名、度量值名和属性定位，可以看到公式、格式和度量值增删。PBIR 使用 JSON Pointer，例如 `/position/width` 表示图表宽度，`/visual/query/queryState/.../Measure/Property` 表示绑定的度量值。
