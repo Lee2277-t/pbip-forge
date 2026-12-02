@@ -26,6 +26,9 @@ jobs:
           package-manager-cache: false
       - run: npm test
       - run: npm pack --dry-run
+      - name: Check the release ZIP and checksum
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.node == '24' }}
+        run: python3 test/release-smoke.py
 
   strict-tmdl:
     runs-on: windows-latest

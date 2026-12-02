@@ -41,6 +41,21 @@ def write_entry(archive, name, data, mode=0o100644):
     archive.writestr(info, data, compress_type=ZIP_DEFLATED)
 
 
+def publish_assets(sources, targets):
+    created = []
+    complete = False
+    try:
+        for source, target in zip(sources, targets):
+            with source.open('rb') as data, target.open('xb') as destination:
+                created.append(target)
+                shutil.copyfileobj(data, destination)
+        complete = True
+    finally:
+        if not complete:
+            for target in reversed(created):
+                target.unlink(missing_ok=True)
+
+
 def main():
     flags = argparse.ArgumentParser(description=__doc__)
     flags.add_argument('--output', type=Path, required=True)
@@ -55,6 +70,12 @@ def main():
             archive.extractall(source)
             entries = [entry for entry in archive.infolist() if not entry.is_dir()]
         package = json.loads((source / 'package.json').read_text(encoding='utf8'))
+        archive_name = f"pbip-forge-v{package['version']}.zip"
+        checksum_name = f'{archive_name}.sha256'
+        targets = [output / archive_name, output / checksum_name]
+        for target in targets:
+            if target.exists() or target.is_symlink():
+                flags.exit(1, f'Output already exists: {target}. Choose a new directory.\n')
         cli = source / 'bin/pbip-forge.mjs'
         templates = json.loads(run(['node', cli, 'templates', '--json'], source))
         demos = folder / 'Starter Reports'
@@ -62,7 +83,6 @@ def main():
             report = demos / template['id']
             run(['node', cli, 'batch', template['input']['batchExample'], '--output', report, '--no-validate', '--json'], source)
             run(['node', cli, 'verify-output', report, '--json'], source)
-        archive_name = f"pbip-forge-v{package['version']}.zip"
         candidate = folder / archive_name
         with ZipFile(candidate, 'w') as archive:
             write_entry(archive, 'START-HERE.md', START.encode('utf8'))
@@ -75,10 +95,12 @@ def main():
             if archive.testzip() is not None:
                 raise RuntimeError('Release ZIP failed its integrity test')
         digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
-        with (output / archive_name).open('xb') as destination, candidate.open('rb') as data:
-            shutil.copyfileobj(data, destination)
-        with (output / f'{archive_name}.sha256').open('x', encoding='utf8', newline='\n') as checksum:
-            checksum.write(f'{digest}  {archive_name}\n')
+        checksum = folder / checksum_name
+        checksum.write_bytes(f'{digest}  {archive_name}\n'.encode('utf8'))
+        try:
+            publish_assets([candidate, checksum], targets)
+        except FileExistsError as error:
+            flags.exit(1, f'Output already exists: {error.filename}. Choose a new directory.\n')
         print(output / archive_name)
         print(f'{len(templates)} starter reports verified, SHA-256 {digest}')
 

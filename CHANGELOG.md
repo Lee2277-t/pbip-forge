@@ -13,6 +13,7 @@
 - Direct CSV builds bind declared columns by header name and reject malformed rows or ambiguous typed values. All CSV entry points accept UTF-8 and BOM-marked UTF-16, including tab-separated exports.
 - Single-column CSVs preserve explicit quoted empty records at the end of the export.
 - Codex MCP and DSH can require a successful TMDL parse on an existing project. CLI validation failures keep JSON output when requested.
+- Release packaging checks the ZIP and checksum together, preserves existing artifacts on conflict, and runs a packaging smoke test in CI.
 
 ## 1.0.2 — 2026-11-18
 
