@@ -606,8 +606,9 @@ try {
     const compare = 'powerbi_compare_output'
     const retention = 'powerbi_retention'
     const validate = 'powerbi_validate'
+    const refresh = 'powerbi_refresh'
     const { tools } = await rpc('tools/list')
-    for (const name of [batch, compare, retention, validate]) {
+    for (const name of [batch, compare, retention, validate, refresh]) {
       const discovered = tools.find(tool => tool.name === name)
       assert.ok(discovered)
       assert.deepEqual(discovered.inputSchema, native.get(name)?.parameters)
@@ -692,6 +693,15 @@ try {
       if (configuredValidator === undefined) delete process.env.PBIP_FORGE_TMDL_DIR
       else process.env.PBIP_FORGE_TMDL_DIR = configuredValidator
     }
+    const refreshManifest = path.join(workDir, 'agent-refresh.json')
+    await fs.writeFile(refreshManifest, JSON.stringify(manifest))
+    for (const [host, call] of clients) {
+      const outputDir = path.join(workDir, host, 'refreshed')
+      const result = await call(refresh, { manifestPath: refreshManifest, baselineDir: path.join(workDir, 'mcp', 'batch'), outputDir })
+      assert.equal(result.ok, true, result.error)
+      assert.equal(result.review.scope, 'identical')
+      assert.equal((await call('powerbi_verify_output', { outputDir })).ok, true)
+    }
     for (const [, call] of clients) {
       const directories = { baselineDir: path.join(workDir, 'mcp', 'batch'), candidateDir: path.join(workDir, 'dsh', 'batch') }
       const same = await call(compare, { ...directories, expectDataOnly: true, includeReviewMarkdown: true })
@@ -713,6 +723,84 @@ try {
       assert.equal(misspelled.ok, false)
       assert.match(misspelled.error, /Unknown comparison option: expectDataOny/)
     }
+  })
+
+  await check('refresh only writes a delivery after receipt, business key and numeric checks pass', async () => {
+    const directory = path.join(workDir, 'scheduled refresh')
+    await fs.mkdir(directory)
+    const file = name => path.join(directory, name)
+    const manifestPath = file('batch.json')
+    const jobPath = file('refresh.json')
+    await fs.writeFile(manifestPath, JSON.stringify({ id: 'scheduled-sales', templateId: 'sales-executive',
+      variants: [{ id: 'monthly', csv: 'sales.csv' }] }))
+    const setRows = (...rows) => fs.writeFile(file('sales.csv'), 'Date,Region,Channel,Revenue,Target,Orders\n' + rows.join('\n') + '\n')
+    const jan = '2026-01-01,North,Direct,100,100,2'
+    const feb = '2026-02-01,North,Direct,200,200,3'
+    const mar = '2026-03-01,North,Direct,30,30,1'
+    await setRows(jan, feb)
+    await exec(process.execPath, [cli, 'batch', manifestPath, '--output', file('last'), '--no-validate', '--json'])
+    const original = await treeBytes(file('last'))
+    const job = { manifestPath: 'batch.json', baselineDir: 'last', outputDir: 'current', policy: {
+      maxRemovedKeyPercent: 0, rowKeys: [{ table: 'Sales', columns: ['Date', 'Region', 'Channel'],
+        numericTotals: [{ column: 'Revenue', maxAbsoluteDelta: '40' }] }],
+    } }
+    const run = async (overrides = {}, mode = '--json') => {
+      await fs.writeFile(jobPath, JSON.stringify({ ...job, ...overrides }))
+      return exec(process.execPath, [cli, 'refresh', jobPath, mode], { cwd: workDir })
+    }
+    const blocked = async (outputDir, phase, assertEvidence, overrides = {}) => {
+      await assert.rejects(run({ outputDir, ...overrides }), error => {
+        assert.equal(error.code, 1)
+        const failed = JSON.parse(error.stdout)
+        assert.equal(failed.ok, false)
+        assert.equal(failed.phase, phase)
+        assertEvidence(failed)
+        return true
+      })
+      await assert.rejects(fs.access(file(outputDir)), { code: 'ENOENT' })
+    }
+
+    await setRows(jan, feb, mar)
+    const ready = JSON.parse((await run()).stdout)
+    assert.equal(ready.ok, true)
+    assert.equal(ready.review.scope, 'data-only')
+    assert.equal(ready.review.keyedTables[0].added, 1)
+    assert.equal(ready.review.keyedTables[0].numericTotals[0].delta, '30')
+    assert.equal(ready.review.evidence.candidateReceiptSha256, createHash('sha256').update(await fs.readFile(ready.receipt)).digest('hex'))
+    await fs.access(ready.variants[0].project)
+    assert.equal(JSON.parse((await exec(process.execPath, [cli, 'verify-output', ready.outputDir, '--json'])).stdout).ok, true)
+    await assert.rejects(run(), error => {
+      assert.match(JSON.parse(error.stdout).error, /Refresh output already exists/)
+      return true
+    })
+
+    await setRows(feb, '2026-03-01,North,Direct,100,100,2')
+    await blocked('removed-key', 'review', failed => assert.equal(failed.review.keyPolicy.violations[0].code, 'removed-key-limit'))
+    await assert.rejects(run({ outputDir: 'markdown-blocked' }, '--markdown'), error => {
+      assert.match(error.stdout, /Blocked by review checks/)
+      assert.match(error.stdout, /removed-key-limit/)
+      return true
+    })
+    await fs.writeFile(file('sales.csv'), 'Date,Region,Channel,Revenue,Target,Orders\n2026-01-01,North,Direct,900,100,2\n' + feb + '\n')
+    await blocked('numeric-drift', 'review', failed => assert.equal(failed.review.numericIssues[0].code, 'numeric-delta-limit'))
+    await setRows(jan, feb, '2026-03-01,North,Direct,bad,30,1')
+    await blocked('invalid-csv', 'build', failed => assert.equal(failed.variants[0].issues[0].column, 'Revenue'))
+    await blocked('last/nested', 'setup', failed => assert.match(failed.error, /outside the baseline/))
+    await setRows(jan, feb, mar)
+    await fs.cp(file('last'), file('tampered'), { recursive: true })
+    await fs.appendFile(path.join(file('tampered'), Object.keys(original).find(name => name.endsWith('.pbip'))), '\n')
+    await blocked('unverified', 'review', failed => assert.equal(failed.review.baseline.issues[0].code, 'modified'), { baselineDir: 'tampered' })
+    const { spec: changed } = JSON.parse(await fs.readFile(new URL('../templates/sales-executive.json', import.meta.url), 'utf8'))
+    changed.model.tables[0].measures.find(measure => measure.name === 'Total Revenue').expression += ' * 2'
+    await fs.writeFile(file('changed-model.json'), JSON.stringify(changed))
+    await fs.writeFile(file('changed-batch.json'), JSON.stringify({ id: 'scheduled-sales', template: 'changed-model.json', table: 'Sales',
+      variants: [{ id: 'monthly', csv: 'sales.csv' }] }))
+    await blocked('changed-model', 'review', failed => {
+      assert.equal(failed.review.scope, 'review-required')
+      assert.ok(failed.review.files.some(item => item.area === 'model' && item.affectedVisuals?.some(impact => impact.name === 'Total Revenue')))
+    }, { manifestPath: 'changed-batch.json' })
+    assert.ok((await fs.readdir(directory)).every(name => !name.startsWith('.pbip-refresh-')))
+    assert.deepEqual(await treeBytes(file('last')), original)
   })
 
   await check('delivery comparison explains measure, binding and layout changes and flags tampering', async () => {

@@ -44,6 +44,7 @@ When handing off an unedited batch or retention directory, keep its
 `build-receipt.json` and run `powerbi_verify_output` or `verify-output <dir> --json`
 after copying or extracting it.
 For scheduled updates, build into a new directory with the same batch and variant IDs.
+Use `powerbi_refresh` or `refresh <job.json> --json` when a batch must satisfy comparison checks before delivery. Pass `manifestPath`, `baselineDir`, `outputDir` and any row, business-key or numeric controls in `policy`. Check `review` after the call.
 Use `powerbi_compare_output` or `compare-output <baseline> <candidate> --json` to review
 the difference. Set `expectDataOnly: true` or `--expect-data-only` when the workflow
 requires the report and model definition to remain stable.

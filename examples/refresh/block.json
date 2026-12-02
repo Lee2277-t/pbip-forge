@@ -1,0 +1,9 @@
+{
+  "manifestPath": "batch.json",
+  "baselineDir": "../../pbip-out/refresh-baseline",
+  "outputDir": "../../pbip-out/refresh-blocked",
+  "policy": {
+    "maxRemovedKeyPercent": 0,
+    "rowKeys": [{"table":"Sales","columns":["Date","Region","Channel"],"numericTotals":[{"column":"Revenue","maxAbsoluteDelta":"20000"}]}]
+  }
+}

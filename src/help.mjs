@@ -224,6 +224,7 @@ node bin/pbip-forge.mjs batch examples/regional-sales-batch.json --dry-run --jso
 node bin/pbip-forge.mjs templates --json
 node bin/pbip-forge.mjs retention examples/retention-events.csv --cohort-from 2026-02-02 --observed-before 2026-03-10 --output retention-demo --json
 node bin/pbip-forge.mjs verify-output retention-demo --json
+node bin/pbip-forge.mjs refresh refresh.json --json
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --expect-data-only --json
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --expect-data-only --markdown
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --max-removed-row-percent 5 --json
@@ -234,6 +235,7 @@ node bin/pbip-forge.mjs help
 
 Use batch when one template needs a separate project for each CSV data set.
 Run batch --dry-run to report CSV issues by variant, source line, and column before writing.
+Use refresh with a job JSON file to deliver a new batch only after the checked baseline and its policy pass. See docs/WORKFLOW-VERIFICATION.md for the job fields.
 Use --require-tmdl with batch or validate for a mandatory engine pass.
 Install the standalone serializer with tools/setup-tmdl.ps1 or select its location with PBIP_FORGE_TMDL_DIR.
 See docs/SPEC.md for the manifest, output directory, and identifier rules.
@@ -243,5 +245,5 @@ See docs/SPEC.md for the manifest, output directory, and identifier rules.
 Run the stdio server:
 node mcp/server.mjs
 
-Tools: powerbi_templates (read-only), powerbi_batch (multi-CSV preflight and generation), powerbi_verify_output (receipt check), powerbi_compare_output (compare two verified deliveries), powerbi_retention (event CSV to weekly cohort PBIP), powerbi_create (headless), powerbi_help, powerbi_validate (headless), powerbi_open (explicit UI).
+Tools: powerbi_templates (read-only), powerbi_batch (multi-CSV preflight and generation), powerbi_verify_output (receipt check), powerbi_compare_output (compare two verified deliveries), powerbi_refresh (checked batch updates), powerbi_retention (event CSV to weekly cohort PBIP), powerbi_create (headless), powerbi_help, powerbi_validate (headless), powerbi_open (explicit UI).
 `

@@ -61,6 +61,8 @@ node bin/pbip-forge.mjs retention examples/retention-events.csv --cohort-from 20
 
 ## 交付校验
 
+例行报表更新可用 `refresh`。它先构建候选批次并核对上一版的回执，只有数据范围、业务键和配置的总额检查通过后，才会写出交付目录。Codex 与 DSH 可调用 `powerbi_refresh`。 [更新任务配置与验收示例](docs/WORKFLOW-VERIFICATION.md#通过检查后再交付)
+
 `batch` 和 `retention` 的输出随附 `build-receipt.json`，记录输入与交付文件的 SHA-256。复制、解压或传输整个输出目录后，运行 `verify-output` 可定位新增、缺失和被修改的文件，包括换绑到另一个有效指标的图表。Codex 与 DSH 可调用 `powerbi_verify_output`。
 
 ```powershell

@@ -12,6 +12,7 @@ import { creationInput, templateCatalog } from '../src/templates.mjs'
 import { buildRetention } from '../src/retention.mjs'
 import { compareOutput, verifyOutput } from '../src/receipt.mjs'
 import { renderReviewMarkdown } from '../src/review-markdown.mjs'
+import { runRefresh } from '../src/refresh.mjs'
 import { VERSION } from '../src/version.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -36,6 +37,7 @@ Usage:
               Add --column-map <json-file> to select fields in an event export.
   pbip-forge validate <project.pbip> [--require-tmdl] [--json]
   pbip-forge verify-output <generated-dir> [--json]
+  pbip-forge refresh <job.json> [--json | --markdown]
   pbip-forge compare-output <baseline-dir> <candidate-dir> [--expect-data-only] [--json | --markdown]
               [--max-removed-row-percent <number>] [--row-keys <json-file>] [--max-removed-key-percent <number>]
   pbip-forge open <project.pbip>
@@ -215,9 +217,10 @@ async function main() {
   if (args.flags['require-tmdl'] && args.flags.validate === false) throw new ForgeError('--require-tmdl cannot be combined with --no-validate')
   if (args.flags['expect-data-only'] && command !== 'compare-output') throw new ForgeError('--expect-data-only is supported by compare-output')
   if (args.flags['column-map'] !== undefined && command !== 'retention') throw new ForgeError('--column-map is supported by retention')
-  for (const flag of ['max-removed-row-percent', 'row-keys', 'max-removed-key-percent', 'markdown']) {
+  for (const flag of ['max-removed-row-percent', 'row-keys', 'max-removed-key-percent']) {
     if (args.flags[flag] !== undefined && command !== 'compare-output') throw new ForgeError(`--${flag} is supported by compare-output`)
   }
+  if (args.flags.markdown && !['compare-output', 'refresh'].includes(command)) throw new ForgeError('--markdown is supported by compare-output and refresh')
   if (command === 'templates') {
     try {
       const templates = await templateCatalog(args._[1])
@@ -354,6 +357,26 @@ async function main() {
       jsonOrText({ ok: false, error: error.message }, args.flags)
       process.exitCode = 1
     }
+    return
+  }
+  if (command === 'refresh') {
+    if (args.flags.markdown && args.flags.json) throw new ForgeError('Choose either --json or --markdown')
+    if (args._.length !== 2) throw new ForgeError('refresh requires one job JSON file')
+    const unexpected = Object.keys(args.flags).find(flag => !['json', 'markdown'].includes(flag))
+    if (unexpected) throw new ForgeError(`Unsupported refresh option: --${unexpected === 'validate' ? 'no-validate' : unexpected}`)
+    const file = path.resolve(args._[1])
+    let result
+    try {
+      const job = JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, ''))
+      result = await runRefresh(job, path.dirname(file))
+    } catch (error) {
+      result = { ok: false, phase: 'setup', error: `Could not read refresh job: ${error.message}` }
+    }
+    if (args.flags.markdown) process.stdout.write(result.review?.reviewMarkdown ?? renderReviewMarkdown(result))
+    else if (args.flags.json) console.log(JSON.stringify(result, null, 2))
+    else if (result.ok) console.log(`Delivered ${result.variants.length} projects in ${result.outputDir} (${result.review.scope})`)
+    else console.error(`Refresh stopped during ${result.phase}: ${result.error}`)
+    if (!result.ok) process.exitCode = 1
     return
   }
   if (command === 'compare-output') {

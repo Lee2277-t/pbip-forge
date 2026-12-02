@@ -7,7 +7,8 @@ PBIP Forge 的对标范围是从 CSV 或事件明细生成本地 Power BI 工程
 | PBIP Factory | 从现有 PBIP 模板和 CSV 参数批量生成项目，支持 BIM 与 TMDL。[项目文档](https://github.com/Bonehead-Labs/PBIP-Factory) |
 | powerbi-autopilot | 面向 Agent 的主题优先报表生成，强调在 Power BI Desktop 中检查结果。[项目文档](https://github.com/Haweee47/powerbi-autopilot) |
 | pbi-tools | 提取 PBIX/PBIT 以纳入源码管理，并提供编译和部署工具。[命令参考](https://github.com/pbi-tools/pbi-tools/blob/main/docs/usage.md) |
-| Microsoft Skills for Fabric | 本地 PBIR 作者工具、能力参考、渲染评审及 Fabric 管理。[作者工具指引](https://github.com/microsoft/skills-for-fabric/blob/main/skills/powerbi-report-cli/references/authoring.md) |
+| Microsoft Skills for Fabric | 本地 PBIR 作者工具、能力参考、渲染评审及 Fabric 管理。[报表 CLI 指引](https://github.com/microsoft/skills-for-fabric/blob/main/plugins/powerbi-authoring/skills/powerbi-report-cli/SKILL.md) |
+| PBI Guard | 为 TMDL 度量值冻结基准，并以规则检查公式、命名和格式。[项目文档](https://github.com/Patens-dev/pbi-guard) |
 
 以上对照依据各项目公开文档。PBIP Forge 的可重复用例由本仓库测试执行。
 
@@ -48,6 +49,43 @@ node bin/pbip-forge.mjs compare-output previous-build new-build --expect-data-on
 | `review-required` | 存在模型定义、报表、其他交付文件的变化，或新增、删除了变体、文件或工程。 |
 
 两份目录完整且属于同一工作流时，普通对比返回退出码 `0`。回执损坏、目录不完整或不同工作流之间的对比返回 `1`。启用 `--expect-data-only` 时，`review-required` 也返回 `1`，并保留差异列表。自定义 M 查询或无法识别为 Forge 内嵌数据表的 TMDL 修改归到模型。回执比较校验文件完整性，来源仍由发送方提供的受信回执确认。
+
+### 通过检查后再交付
+
+`refresh` 将常规批次更新放在同一次调用内执行。使用已验收的 `batch` 目录作为基准，把当期 CSV 指向新批量清单，沿用原来的批次 ID 和变体 ID。下面是 `refresh.json` 示例，路径相对于该文件。
+
+```json
+{
+  "manifestPath": "monthly-sales.json",
+  "baselineDir": "previous",
+  "outputDir": "current",
+  "requireTmdl": true,
+  "policy": {
+    "maxRemovedKeyPercent": 0,
+    "rowKeys": [{
+      "table": "Sales",
+      "columns": ["Date", "Region", "Channel"],
+      "numericTotals": [{ "column": "Revenue", "maxAbsoluteDelta": "40000" }]
+    }]
+  }
+}
+```
+
+```powershell
+node bin/pbip-forge.mjs refresh refresh.json --json
+```
+
+更新必须保持模型和报表定义稳定。示例还要求保留既有业务键，并把营收总额的变化控制在 40,000 以内。可在同一个 `policy` 中用 `maxRemovedRowPercent` 加入整行移除上限。`requireTmdl: true` 需要已安装的校验组件。
+
+失败时退出码为 `1` 且交付目录不创建。JSON 的 `phase` 指明是配置、构建、复核还是写出阶段失败。`--markdown` 输出可独立保存的复核结果与双方回执摘要。Codex 或 DSH 将相同对象传给 `powerbi_refresh`，路径使用绝对值，复核见 `review.reviewMarkdown`。
+
+在刚解压的仓库中可直接复现通过与拦截。样例在同一组销售数据中追加一行，营收增加 25,000。上限为 30,000 的任务会交付，上限为 20,000 的任务会给出 `numeric-delta-limit` 并退出 `1`。
+
+```powershell
+node bin/pbip-forge.mjs batch examples/sales-template-batch.json --output pbip-out/refresh-baseline --json
+node bin/pbip-forge.mjs refresh examples/refresh/approve.json --json
+node bin/pbip-forge.mjs refresh examples/refresh/block.json --markdown
+```
 
 ### 可分享的复核报告
 

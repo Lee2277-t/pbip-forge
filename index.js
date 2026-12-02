@@ -6,6 +6,7 @@ import { creationInput, templateCatalog, templateParameters } from './src/templa
 import { buildRetention, retentionTool } from './src/retention.mjs'
 import { compareOutput, compareOutputTool, verifyOutput, verifyOutputTool } from './src/receipt.mjs'
 import { batchTool, runBatchTool } from './src/batch.mjs'
+import { refreshTool, runRefresh } from './src/refresh.mjs'
 
 export const name = 'pbip-forge'
 export const inject = ['tools']
@@ -65,6 +66,19 @@ const PATH_PARAMETERS = {
 }
 
 export function apply(ctx) {
+  ctx.tools.register({
+    name: refreshTool.name,
+    description: refreshTool.description,
+    parameters: refreshTool.inputSchema,
+    timeoutMs: 300_000,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      return json(await runRefresh(args))
+    },
+  })
   ctx.tools.register({
     name: compareOutputTool.name,
     description: compareOutputTool.description,
