@@ -83,9 +83,10 @@ async function inspectOutput(outputDir) {
     : { code: code === 'removed' ? 'missing' : code, path: key })
   const result = {
     ok: issues.length === 0, outputDir: directory, receipt: receiptPath, workflow: receipt.workflow,
+    receiptSha256: createHash('sha256').update(receiptBytes).digest('hex'),
     expectedFiles: expected.size, actualFiles: actual.size, issues,
   }
-  return { result, inputs, files: actual, receiptSha256: createHash('sha256').update(receiptBytes).digest('hex') }
+  return { result, inputs, files: actual }
 }
 
 function digestChanges(baseline, candidate) {
@@ -100,6 +101,14 @@ function digestChanges(baseline, candidate) {
 
 export async function verifyOutput(outputDir) {
   return (await inspectOutput(outputDir)).result
+}
+
+export function normalizeBaselineReceiptSha256(value) {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) {
+    throw new ForgeError('baselineReceiptSha256 must be a 64-character SHA-256 hex digest')
+  }
+  return value.toLowerCase()
 }
 
 async function verifiedText(dir, file, expected) {
@@ -253,6 +262,7 @@ async function classifyFile(file, baselineDir, candidateDir, workflow, [oldLooku
 async function compareDeliveries(args) {
   try {
     const { baselineDir, candidateDir, expectDataOnly = false, maxRemovedRowPercent, rowKeys, maxRemovedKeyPercent } = args ?? {}
+    const pinned = normalizeBaselineReceiptSha256(args.baselineReceiptSha256)
     if (typeof expectDataOnly !== 'boolean') throw new ForgeError('expectDataOnly must be a boolean')
     requirePercent('maxRemovedRowPercent', maxRemovedRowPercent)
     requirePercent('maxRemovedKeyPercent', maxRemovedKeyPercent)
@@ -261,13 +271,19 @@ async function compareDeliveries(args) {
     const outcomes = await Promise.allSettled([inspectOutput(baselineDir), inspectOutput(candidateDir)])
     const [baseline, candidate] = outcomes.map(outcome => outcome.status === 'fulfilled'
       ? outcome.value.result : { ok: false, error: outcome.reason.message })
-    const evidence = { baselineReceiptSha256: outcomes[0].value?.receiptSha256,
-      candidateReceiptSha256: outcomes[1].value?.receiptSha256 }
+    const evidence = { baselineReceiptSha256: baseline.receiptSha256, candidateReceiptSha256: candidate.receiptSha256 }
+    const pin = pinned === undefined ? {} : { baselinePin: {
+      expectedSha256: pinned, observedSha256: baseline.receiptSha256,
+      status: baseline.receiptSha256 === undefined ? 'unavailable' : baseline.receiptSha256 === pinned ? 'matched' : 'mismatch',
+    } }
     if (!baseline.ok || !candidate.ok) {
-      return { ok: false, error: 'Both deliveries must pass receipt verification', baseline, candidate, evidence }
+      return { ok: false, error: 'Both deliveries must pass receipt verification', baseline, candidate, evidence, ...pin }
+    }
+    if (pin.baselinePin?.status === 'mismatch') {
+      return { ok: false, error: 'The baseline receipt SHA-256 differs from the pinned value', baseline, candidate, evidence, ...pin }
     }
     if (baseline.workflow !== candidate.workflow) {
-      return { ok: false, error: 'Compare outputs from the same workflow', baseline, candidate, evidence }
+      return { ok: false, error: 'Compare outputs from the same workflow', baseline, candidate, evidence, ...pin }
     }
     const [oldOutput, newOutput] = outcomes.map(outcome => outcome.value)
     const inputs = digestChanges(oldOutput.inputs, newOutput.inputs)
@@ -318,7 +334,7 @@ async function compareDeliveries(args) {
     else if (numericIssues.length) error = 'At least one numeric total could not be checked or exceeded its delta limit'
     else if (expectDataOnly && scope === 'review-required') error = 'The comparison found changes that require review'
     const ok = error === undefined
-    return { ok, scope, workflow: baseline.workflow, baseline, candidate, evidence, inputs, files,
+    return { ok, scope, workflow: baseline.workflow, baseline, candidate, evidence, inputs, files, ...pin,
       ...(keyedTables ? { keyedTables } : {}), ...(rowPolicy ? { rowPolicy } : {}),
       ...(keyPolicy ? { keyPolicy } : {}), ...(numericIssues.length ? { numericIssues } : {}), ...(ok ? {} : { error }) }
   } catch (error) {
@@ -356,6 +372,8 @@ export const compareOutputTool = {
     properties: {
       baselineDir: { type: 'string', description: 'Earlier delivery directory containing build-receipt.json.' },
       candidateDir: { type: 'string', description: 'New delivery directory containing build-receipt.json.' },
+      baselineReceiptSha256: { type: 'string', pattern: '^[a-fA-F0-9]{64}$',
+        description: 'Expected SHA-256 of the previously accepted build receipt.' },
       expectDataOnly: { type: 'boolean', description: 'Fail if the comparison finds changes that require review.' },
       includeReviewMarkdown: { type: 'boolean', description: 'Include a portable, human-readable review as reviewMarkdown.' },
       maxRemovedRowPercent: { type: 'number', minimum: 0, maximum: 100,

@@ -740,7 +740,10 @@ try {
     await setRows(jan, feb)
     await exec(process.execPath, [cli, 'batch', manifestPath, '--output', file('last'), '--no-validate', '--json'])
     const original = await treeBytes(file('last'))
-    const job = { manifestPath: 'batch.json', baselineDir: 'last', outputDir: 'current', policy: {
+    const expected = createHash('sha256').update(original['build-receipt.json']).digest('hex')
+    const verified = JSON.parse((await exec(process.execPath, [cli, 'verify-output', file('last'), '--json'])).stdout)
+    assert.equal(verified.receiptSha256, expected)
+    const job = { manifestPath: 'batch.json', baselineDir: 'last', baselineReceiptSha256: expected.toUpperCase(), outputDir: 'current', policy: {
       maxRemovedKeyPercent: 0, rowKeys: [{ table: 'Sales', columns: ['Date', 'Region', 'Channel'],
         numericTotals: [{ column: 'Revenue', maxAbsoluteDelta: '40' }] }],
     } }
@@ -764,6 +767,7 @@ try {
     const ready = JSON.parse((await run()).stdout)
     assert.equal(ready.ok, true)
     assert.equal(ready.review.scope, 'data-only')
+    assert.equal(ready.review.baselinePin.status, 'matched')
     assert.equal(ready.review.keyedTables[0].added, 1)
     assert.equal(ready.review.keyedTables[0].numericTotals[0].delta, '30')
     assert.equal(ready.review.evidence.candidateReceiptSha256, createHash('sha256').update(await fs.readFile(ready.receipt)).digest('hex'))
@@ -771,6 +775,20 @@ try {
     assert.equal(JSON.parse((await exec(process.execPath, [cli, 'verify-output', ready.outputDir, '--json'])).stdout).ok, true)
     await assert.rejects(run(), error => {
       assert.match(JSON.parse(error.stdout).error, /Refresh output already exists/)
+      return true
+    })
+    await blocked('wrong-approved-baseline', 'review', failed => {
+      assert.equal(failed.review.baseline.ok, true)
+      assert.equal(failed.review.baselinePin.status, 'mismatch')
+      assert.equal(failed.review.baselinePin.expectedSha256, expected)
+      assert.equal(failed.review.baselinePin.observedSha256, ready.review.evidence.candidateReceiptSha256)
+    }, { baselineDir: 'current' })
+    await blocked('invalid-pin', 'setup', failed => assert.match(failed.error, /64-character SHA-256/), { baselineReceiptSha256: 'bad' })
+    await assert.rejects(exec(process.execPath, [cli, 'compare-output', ready.outputDir, ready.outputDir,
+      '--baseline-receipt-sha256', expected, '--markdown']), error => {
+      assert.equal(error.code, 1)
+      assert.match(error.stdout, /Baseline receipt pin/)
+      assert.match(error.stdout, /mismatch/)
       return true
     })
 
@@ -801,6 +819,57 @@ try {
     }, { manifestPath: 'changed-batch.json' })
     assert.ok((await fs.readdir(directory)).every(name => !name.startsWith('.pbip-refresh-')))
     assert.deepEqual(await treeBytes(file('last')), original)
+  })
+
+  await check('event refresh advances a pinned retention report and applies policy before delivery', async () => {
+    const directory = path.join(workDir, 'scheduled retention')
+    await fs.mkdir(directory)
+    const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory })).stdout)
+    const events = new URL('../examples/retention-event-export.csv', import.meta.url)
+    await fs.copyFile(events, path.join(directory, 'events.csv'))
+    const map = new URL('../examples/retention-export-map.json', import.meta.url)
+    await fs.copyFile(map, path.join(directory, 'map.json'))
+    const from = '2026-02-02'
+    await run('retention', 'events.csv', '--cohort-from', from, '--observed-before', '2026-02-23', '--column-map', 'map.json', '--output', 'last')
+    const baseline = await run('verify-output', 'last')
+    const job = {
+      retention: { eventsPath: 'events.csv', cohortFrom: from, observedBefore: '2026-03-10',
+        columnMap: JSON.parse(await fs.readFile(map, 'utf8')) },
+      baselineDir: 'last', baselineReceiptSha256: baseline.receiptSha256, outputDir: 'current',
+      requireTmdl: Boolean(process.env.PBIP_FORGE_TMDL_DIR),
+      policy: { maxRemovedKeyPercent: 0, rowKeys: [{ table: 'Cohorts', columns: ['CohortWeek', 'Channel'],
+        numericTotals: [{ column: 'NewUsers', maxAbsoluteDelta: '1' }] }] },
+    }
+    const invoke = async (overrides = {}) => {
+      await fs.writeFile(path.join(directory, 'job.json'), JSON.stringify({ ...job, ...overrides }))
+      return run('refresh', 'job.json')
+    }
+    const delivered = await invoke()
+    assert.equal(delivered.ok, true, delivered.error)
+    assert.equal(delivered.cohortUsers, 3)
+    assert.equal(delivered.cohortRows, 2)
+    assert.equal(delivered.review.scope, 'data-only')
+    assert.equal(delivered.review.workflow, 'retention')
+    assert.equal(delivered.review.baselinePin.status, 'matched')
+    assert.equal(delivered.review.keyedTables[0].added, 1)
+    assert.equal(delivered.review.keyedTables[0].numericTotals[0].delta, '1')
+    for (const target of [delivered.project, delivered.csv, delivered.manifest, delivered.receipt]) {
+      assert.ok(path.isAbsolute(target) && path.relative(delivered.outputDir, target).split(path.sep)[0] !== '..')
+      await fs.access(target)
+    }
+    if (job.requireTmdl) assert.equal(delivered.validation.bindings.status, 'passed')
+    assert.equal((await run('verify-output', 'current')).ok, true)
+    assert.equal((await run('verify-output', 'last')).receiptSha256, baseline.receiptSha256)
+    const rowKeys = structuredClone(job.policy.rowKeys)
+    rowKeys[0].numericTotals[0].maxAbsoluteDelta = '0'
+    await assert.rejects(invoke({ outputDir: 'blocked', policy: { ...job.policy, rowKeys } }), error => {
+      assert.equal(error.code, 1)
+      const result = JSON.parse(error.stdout)
+      assert.equal(result.phase, 'review')
+      assert.equal(result.review.numericIssues[0].code, 'numeric-delta-limit')
+      return true
+    })
+    await assert.rejects(fs.access(path.join(directory, 'blocked')), { code: 'ENOENT' })
   })
 
   await check('delivery comparison explains measure, binding and layout changes and flags tampering', async () => {

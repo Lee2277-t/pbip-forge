@@ -26,7 +26,7 @@ node bin/pbip-forge.mjs verify-output "<批量或留存输出目录>" --json
 
 ## 如何解释结果
 
-生成清单保存输入摘要和输出文件的相对路径与 SHA-256，校验可以离线运行。JSON 中的 `issues` 按路径排序，`code` 为 `modified`、`missing` 或 `added`。校验失败的 CLI 退出码为 1。Agent 工具是 `powerbi_verify_output`。
+生成清单保存输入摘要和输出文件的相对路径与 SHA-256，校验可以离线运行。JSON 中的 `issues` 按路径排序，`code` 为 `modified`、`missing` 或 `added`。`receiptSha256` 是 `build-receipt.json` 原始字节的 SHA-256。校验失败的 CLI 退出码为 1。Agent 工具是 `powerbi_verify_output`。
 
 校验覆盖目录内文件的字节与增删，包括 Power BI Desktop 新增的本地文件。交付前可在未打开过的副本上核对。若要验证来源，将清单与发送方单独提供的受信副本比较。模型和字段校验使用 `validate --require-tmdl`，原生交互和 DAX 结果需要另行验证。
 
@@ -86,6 +86,21 @@ node bin/pbip-forge.mjs batch examples/sales-template-batch.json --output pbip-o
 node bin/pbip-forge.mjs refresh examples/refresh/approve.json --json
 node bin/pbip-forge.mjs refresh examples/refresh/block.json --markdown
 ```
+
+#### 锁定已验收的基准
+
+验收上一版时，保存 `verify-output --json` 返回的 `receiptSha256`，并与交付目录分开保管。将该摘要填入 `refresh` 任务顶层的 `baselineReceiptSha256`。也可在单独复核时传入 `compare-output --baseline-receipt-sha256 <已保存摘要>`，Codex 和 DSH 使用同名的 `baselineReceiptSha256` 参数。摘要不一致时，即使当前目录的文件和它自己的回执相符，也会拦截。JSON 的 `baselinePin` 和 Markdown 复核表会列出预期与观测值。只在接受一次新交付后更新已保存的摘要。
+
+#### 从事件明细更新留存
+
+将 `manifestPath` 换成 `retention` 对象，并提供 `eventsPath`、`cohortFrom`、`observedBefore`，以及需要时的 `columnMap`。基准使用上一次 `retention` 原始输出目录。截止日保持为独占日期，按已完成采集的时间向前推进。
+
+```powershell
+node bin/pbip-forge.mjs retention examples/retention-events.csv --cohort-from 2026-02-02 --observed-before 2026-02-23 --output pbip-out/retention-baseline --json
+node bin/pbip-forge.mjs refresh examples/refresh/retention.json --json
+```
+
+该样例按 `CohortWeek` 和 `Channel` 保留既有分群，并允许 `NewUsers` 总计变化 1。新截止日加入一个人数为 1 的分群。成功输出聚合 CSV、可编辑 PBIP 和回执，JSON 返回 `csv`、`project` 和 `receipt` 的最终路径。
 
 ### 可分享的复核报告
 

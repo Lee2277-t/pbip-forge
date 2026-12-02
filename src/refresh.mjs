@@ -1,25 +1,31 @@
 import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { buildBatch, requireNewDirectory } from './batch.mjs'
-import { compareOutput, compareOutputTool, RECEIPT_FILE } from './receipt.mjs'
+import { compareOutput, compareOutputTool, normalizeBaselineReceiptSha256, RECEIPT_FILE } from './receipt.mjs'
+import { buildRetention, retentionTool } from './retention.mjs'
 import { ForgeError, isObject } from './util.mjs'
 
-const { rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent } = compareOutputTool.inputSchema.properties
+const { rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent, baselineReceiptSha256 } = compareOutputTool.inputSchema.properties
 const policyProperties = { rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent }
+const { eventsPath, cohortFrom, observedBefore, columnMap } = retentionTool.inputSchema.properties
+const retentionProperties = { eventsPath, cohortFrom, observedBefore, columnMap }
 
 export const refreshTool = {
   name: 'powerbi_refresh',
-  description: 'Build a batch privately, compare it against a verified previous delivery and write the new delivery only if the data-only and optional row, key and total checks pass.',
+  description: 'Build a batch or event-retention report, compare it with a verified previous delivery and deliver it only if the data-only and configured checks pass.',
   inputSchema: {
     type: 'object',
     properties: {
       manifestPath: { type: 'string', description: 'Path to the batch manifest for the new input.' },
-      baselineDir: { type: 'string', description: 'Path to the previous batch output with its receipt.' },
+      retention: { type: 'object', properties: retentionProperties, required: ['eventsPath', 'cohortFrom', 'observedBefore'], additionalProperties: false },
+      baselineDir: { type: 'string', description: 'Path to the previous delivery from the same workflow.' },
+      baselineReceiptSha256,
       outputDir: { type: 'string', description: 'New delivery directory outside the baseline.' },
       requireTmdl: { type: 'boolean', description: 'Require the TMDL serializer and written field-binding checks.' },
       policy: { type: 'object', properties: policyProperties, additionalProperties: false },
     },
-    required: ['manifestPath', 'baselineDir', 'outputDir'],
+    required: ['baselineDir', 'outputDir'],
+    oneOf: [{ required: ['manifestPath'] }, { required: ['retention'] }],
     additionalProperties: false,
   },
 }
@@ -42,18 +48,28 @@ export async function runRefresh(args, baseDir = process.cwd()) {
     if (!isObject(args)) throw new ForgeError('Provide a refresh request object')
     const unknown = Object.keys(args).find(key => !Object.hasOwn(refreshTool.inputSchema.properties, key))
     if (unknown !== undefined) throw new ForgeError(`Unknown refresh option: ${unknown}`)
-    const { requireTmdl = false, policy = {} } = args
+    const { manifestPath, retention, requireTmdl = false, policy = {} } = args
+    const pinned = normalizeBaselineReceiptSha256(args.baselineReceiptSha256)
     if (typeof requireTmdl !== 'boolean') throw new ForgeError('requireTmdl must be a boolean')
     if (!isObject(policy)) throw new ForgeError('Provide a refresh policy object')
     const unsupported = Object.keys(policy).find(key => !Object.hasOwn(policyProperties, key))
     if (unsupported !== undefined) throw new ForgeError(`Unknown refresh policy option: ${unsupported}`)
-    const resolve = (key) => {
-      if (typeof args[key] !== 'string' || !args[key].trim()) throw new ForgeError(`Provide ${key}`)
-      return path.resolve(baseDir, args[key])
+    const resolve = (value, key) => {
+      if (typeof value !== 'string' || !value.trim()) throw new ForgeError(`Provide ${key}`)
+      return path.resolve(baseDir, value)
     }
-    const manifestPath = resolve('manifestPath')
-    const baselineDir = await realpath(resolve('baselineDir'))
-    const requestedOutput = resolve('outputDir')
+    if ((manifestPath === undefined) === (retention === undefined)) throw new ForgeError('Provide exactly one of manifestPath or retention')
+    let source
+    if (retention !== undefined) {
+      if (!isObject(retention)) throw new ForgeError('Provide a retention request object')
+      const invalid = Object.keys(retention).find(key => !Object.hasOwn(retentionProperties, key))
+      if (invalid !== undefined) throw new ForgeError(`Unknown refresh retention option: ${invalid}`)
+      source = { ...retention, eventsPath: resolve(retention.eventsPath, 'retention.eventsPath') }
+    } else {
+      source = resolve(manifestPath, 'manifestPath')
+    }
+    const baselineDir = await realpath(resolve(args.baselineDir, 'baselineDir'))
+    const requestedOutput = resolve(args.outputDir, 'outputDir')
     const parent = await resolvedWritePath(path.dirname(requestedOutput))
     const outputDir = path.join(parent, path.basename(requestedOutput))
     const relative = path.relative(baselineDir, parent)
@@ -66,12 +82,14 @@ export async function runRefresh(args, baseDir = process.cwd()) {
     const candidateDir = path.join(stage, 'delivery')
 
     phase = 'build'
-    const batch = await buildBatch(manifestPath, { outputDir: candidateDir, requireTmdl })
-    if (!batch.ok) return { ok: false, phase, error: batch.error, variants: batch.variants }
+    const built = retention === undefined
+      ? await buildBatch(source, { outputDir: candidateDir, requireTmdl })
+      : await buildRetention({ ...source, outputDir: candidateDir, requireTmdl })
+    if (!built.ok) return { ok: false, phase, error: built.error, variants: built.variants }
 
     phase = 'review'
     const { candidate, ...proof } = await compareOutput({
-      ...policy, baselineDir, candidateDir, expectDataOnly: true, includeReviewMarkdown: true,
+      ...policy, baselineDir, baselineReceiptSha256: pinned, candidateDir, expectDataOnly: true, includeReviewMarkdown: true,
     })
     const review = candidate ? { ...proof, candidate: {
       ok: candidate.ok, expectedFiles: candidate.expectedFiles, actualFiles: candidate.actualFiles,
@@ -80,12 +98,14 @@ export async function runRefresh(args, baseDir = process.cwd()) {
     if (!review.ok) return { ok: false, phase, error: review.error, review }
 
     phase = 'delivery'
-    const variants = batch.variants.map(variant => ({
-      ...variant, project: path.join(outputDir, path.relative(candidateDir, variant.project)),
-    }))
+    const deliveredPath = file => path.join(outputDir, path.relative(candidateDir, file))
+    const delivery = retention === undefined
+      ? { variants: built.variants.map(variant => ({ ...variant, project: deliveredPath(variant.project) })) }
+      : { ...built, project: deliveredPath(built.project), csv: deliveredPath(built.csv), manifest: deliveredPath(built.manifest) }
+    warnings.push(...(built.warnings ?? []))
     await requireNewDirectory(outputDir, 'Refresh output')
     await rename(candidateDir, outputDir)
-    return { ok: true, outputDir, receipt: path.join(outputDir, RECEIPT_FILE), variants, review, warnings }
+    return { ...delivery, ok: true, outputDir, receipt: path.join(outputDir, RECEIPT_FILE), review, warnings }
   } catch (error) {
     return { ok: false, phase, error: error.message, details: error.details ?? [] }
   } finally {

@@ -235,7 +235,7 @@ node bin/pbip-forge.mjs help
 
 Use batch when one template needs a separate project for each CSV data set.
 Run batch --dry-run to report CSV issues by variant, source line, and column before writing.
-Use refresh with a job JSON file to deliver a new batch only after the checked baseline and its policy pass. See docs/WORKFLOW-VERIFICATION.md for the job fields.
+Use refresh with a job JSON file for a batch or event-retention update. Use the saved receiptSha256 as baselineReceiptSha256 to require a specific prior delivery. See docs/WORKFLOW-VERIFICATION.md for the job fields.
 Use --require-tmdl with batch or validate for a mandatory engine pass.
 Install the standalone serializer with tools/setup-tmdl.ps1 or select its location with PBIP_FORGE_TMDL_DIR.
 See docs/SPEC.md for the manifest, output directory, and identifier rules.

@@ -20,13 +20,16 @@ const scopes = new Map([
 ])
 
 export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
-  const { baseline, candidate, evidence, rowPolicy, keyPolicy } = result
-  const outcome = !result.scope ? 'Comparison incomplete' : result.ok ? scopes.get(result.scope) : 'Blocked by review checks'
+  const { baseline, candidate, evidence, baselinePin, rowPolicy, keyPolicy } = result
+  const pinMismatch = baselinePin?.status === 'mismatch'
+  let outcome = 'Comparison incomplete'
+  if (result.scope) outcome = result.ok ? scopes.get(result.scope) : 'Blocked by review checks'
+  if (pinMismatch) outcome = 'Blocked by baseline receipt pin'
   const lines = ['# PBIP Forge delivery review', '', `**${outcome}**`]
   if (result.scope) {
     lines.push('', `${result.inputs.length} input change(s) and ${result.files.length} file change(s).`)
     if (!result.ok && result.scope === 'review-required') lines.push('', 'The comparison includes changes that require review.')
-  } else {
+  } else if (!pinMismatch) {
     if (baseline?.ok && candidate?.ok && baseline.workflow !== candidate.workflow) {
       lines.push('', 'The deliveries use different workflows.')
     } else {
@@ -39,6 +42,11 @@ export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
       ['Baseline', baseline?.ok ? 'Verified' : 'Unverified', baseline?.actualFiles, evidence?.baselineReceiptSha256],
       ['Candidate', candidate?.ok ? 'Verified' : 'Unverified', candidate?.actualFiles, evidence?.candidateReceiptSha256],
     ])
+  }
+  if (baselinePin) {
+    table(lines, 'Baseline receipt pin', ['Expected SHA-256', 'Observed SHA-256', 'Outcome'], [[
+      baselinePin.expectedSha256, baselinePin.observedSha256, baselinePin.status,
+    ]])
   }
   table(lines, 'Receipt issues', ['Delivery', 'Issue', 'Relative file'], [
     ...(baseline?.issues ?? []).map(issue => ['Baseline', issue.code, issue.path]),
