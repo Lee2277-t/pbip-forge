@@ -162,6 +162,9 @@ try {
     assert.equal(result.ok, false)
     assert.equal(result.validation.tmdl.status, 'skipped')
     assert.match(result.errors[0], /validation is required/)
+    const unreadable = await run(['validate', path.join(workDir, 'missing.pbip')])
+    assert.equal(unreadable.ok, false)
+    assert.match(unreadable.error, /Could not read PBIP file/)
     const output = path.join(workDir, 'required-no-engine')
     const manifest = fileURLToPath(new URL('../examples/regional-sales-batch.json', import.meta.url))
     const batch = await run(['batch', manifest, '--output', output])
@@ -569,7 +572,7 @@ try {
     })
   })
 
-  await check('MCP and DSH expose batch preflight, generation, and receipt verification', async () => {
+  await check('MCP and DSH agree on generation, strict validation and delivery verification', async () => {
     const server = fileURLToPath(new URL('../mcp/server.mjs', import.meta.url))
     const examples = fileURLToPath(new URL('../examples/', import.meta.url))
     const manifestPath = path.join(examples, 'regional-sales-batch.json')
@@ -602,8 +605,9 @@ try {
     const batch = 'powerbi_batch'
     const compare = 'powerbi_compare_output'
     const retention = 'powerbi_retention'
+    const validate = 'powerbi_validate'
     const { tools } = await rpc('tools/list')
-    for (const name of [batch, compare, retention]) {
+    for (const name of [batch, compare, retention, validate]) {
       const discovered = tools.find(tool => tool.name === name)
       assert.ok(discovered)
       assert.deepEqual(discovered.inputSchema, native.get(name)?.parameters)
@@ -663,6 +667,30 @@ try {
       assert.equal(delivery.receipt, generated.receipt)
       const receipt = JSON.parse(await fs.readFile(delivery.receipt, 'utf8'))
       assert.notEqual(receipt.inputs[0].sha256, receipt.inputs[1].sha256)
+      if (requireTmdl) {
+        const checked = await call(validate, { path: generated.variants[0].project, requireTmdl: true })
+        assert.equal(checked.ok, true, JSON.stringify(checked.errors))
+        assert.equal(checked.validation.tmdl.status, 'passed')
+      }
+    }
+    const configuredValidator = process.env.PBIP_FORGE_TMDL_DIR
+    process.env.PBIP_FORGE_TMDL_DIR = path.join(workDir, 'missing-validator')
+    try {
+      for (const [, call] of clients) {
+        const input = { path: built.project }
+        const relaxed = await call(validate, input)
+        assert.equal(relaxed.ok, true)
+        assert.equal(relaxed.validation.tmdl.status, 'skipped')
+        const strict = await call(validate, { ...input, requireTmdl: true })
+        assert.equal(strict.ok, false)
+        assert.match(strict.errors[0], /validation is required/)
+        const typo = await call(validate, { ...input, requireTmld: true })
+        assert.equal(typo.ok, false)
+        assert.match(typo.error, /Unknown validation option: requireTmld/)
+      }
+    } finally {
+      if (configuredValidator === undefined) delete process.env.PBIP_FORGE_TMDL_DIR
+      else process.env.PBIP_FORGE_TMDL_DIR = configuredValidator
     }
     for (const [, call] of clients) {
       const directories = { baselineDir: path.join(workDir, 'mcp', 'batch'), candidateDir: path.join(workDir, 'dsh', 'batch') }

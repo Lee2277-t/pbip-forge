@@ -2,7 +2,7 @@
 import readline from 'node:readline'
 import { buildProject, ForgeError } from '../src/forge.mjs'
 import { HELP } from '../src/help.mjs'
-import { validateProject } from '../src/inspect.mjs'
+import { runValidateTool, validateTool } from '../src/inspect.mjs'
 import { openInPowerBi } from '../src/desktop.mjs'
 import { creationInput, templateCatalog, templateParameters } from '../src/templates.mjs'
 import { buildRetention, retentionTool } from '../src/retention.mjs'
@@ -70,19 +70,6 @@ const TEMPLATE_TOOL = {
   annotations: { readOnlyHint: true },
 }
 
-const VALIDATE_TOOL = {
-  name: 'powerbi_validate',
-  description: 'Validate an existing .pbip project, including report files and visual field bindings when a TMDL serializer is available.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      path: { type: 'string', description: 'Absolute path to the .pbip file.' },
-    },
-    required: ['path'],
-    additionalProperties: false,
-  },
-}
-
 const OPEN_TOOL = {
   name: 'powerbi_open',
   description: 'Open an existing .pbip file in Power BI Desktop. WARNING: this is the only tool here that launches a visible Power BI window; use it only when the user explicitly asks to open the report. Windows only.',
@@ -96,7 +83,7 @@ const OPEN_TOOL = {
   },
 }
 
-const TOOLS = [CREATE_TOOL, HELP_TOOL, TEMPLATE_TOOL, batchTool, retentionTool, VALIDATE_TOOL, verifyOutputTool, compareOutputTool, OPEN_TOOL]
+const TOOLS = [CREATE_TOOL, HELP_TOOL, TEMPLATE_TOOL, batchTool, retentionTool, validateTool, verifyOutputTool, compareOutputTool, OPEN_TOOL]
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`)
@@ -169,14 +156,9 @@ async function callTool(name, args = {}) {
       return textResult({ ok: false, error: error.message, details: error.details ?? [] }, true)
     }
   }
-  if (name === 'powerbi_validate') {
-    if (!args.path) return textResult('"path" is required', true)
-    try {
-      const result = await validateProject(args.path)
-      return textResult(result, result.ok === false)
-    } catch (error) {
-      return textResult({ ok: false, error: error.message }, true)
-    }
+  if (name === validateTool.name) {
+    const result = await runValidateTool(args)
+    return textResult(result, !result.ok)
   }
   if (name === 'powerbi_open') {
     if (!args.path) return textResult('"path" is required', true)

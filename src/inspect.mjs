@@ -1,6 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
-import { ForgeError } from './util.mjs'
+import { ForgeError, isObject } from './util.mjs'
 import { validateTmdl, tmdlValidationError } from './desktop.mjs'
 import { formattingReferenceIssues, validateBindings, visualReferences } from './bindings.mjs'
 
@@ -144,5 +144,34 @@ export async function validateProject(pbipPath, { requireTmdl = false } = {}) {
     validation: { tmdl, bindings, pbir: { status: pbirIssues.some(item => item.severity === 'error') ? 'failed' : 'passed', issues: pbirIssues } },
     errors,
     warnings,
+  }
+}
+
+export const validateTool = {
+  name: 'powerbi_validate',
+  description: 'Validate PBIP report files, the TMDL model and field bindings. Set requireTmdl: true to fail if the serializer cannot check the model.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'Path to the .pbip file.' },
+      requireTmdl: { type: 'boolean', description: 'Require a successful TMDL parse. Defaults to false.' },
+    },
+    required: ['path'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+}
+
+export async function runValidateTool(args) {
+  try {
+    if (!isObject(args)) throw new ForgeError('Provide a validation request object')
+    const unknown = Object.keys(args).find(key => !Object.hasOwn(validateTool.inputSchema.properties, key))
+    if (unknown !== undefined) throw new ForgeError(`Unknown validation option: ${unknown}`)
+    const { path: target, requireTmdl = false } = args
+    if (typeof target !== 'string' || !target.trim()) throw new ForgeError('Provide a .pbip path')
+    if (typeof requireTmdl !== 'boolean') throw new ForgeError('requireTmdl must be a boolean')
+    return await validateProject(target, { requireTmdl })
+  } catch (error) {
+    return { ok: false, error: error.message }
   }
 }

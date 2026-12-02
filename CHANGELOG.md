@@ -12,6 +12,7 @@
 - Batch and retention tools reject unknown request options, including a misspelled `dryRun`, before creating output.
 - Direct CSV builds bind declared columns by header name and reject malformed rows or ambiguous typed values. All CSV entry points accept UTF-8 and BOM-marked UTF-16, including tab-separated exports.
 - Single-column CSVs preserve explicit quoted empty records at the end of the export.
+- Codex MCP and DSH can require a successful TMDL parse on an existing project. CLI validation failures keep JSON output when requested.
 
 ## 1.0.2 — 2026-11-18
 

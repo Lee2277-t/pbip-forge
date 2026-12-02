@@ -1,6 +1,6 @@
 import { buildProject } from './src/forge.mjs'
 import { HELP } from './src/help.mjs'
-import { validateProject } from './src/inspect.mjs'
+import { runValidateTool, validateTool } from './src/inspect.mjs'
 import { openInPowerBi } from './src/desktop.mjs'
 import { creationInput, templateCatalog, templateParameters } from './src/templates.mjs'
 import { buildRetention, retentionTool } from './src/retention.mjs'
@@ -207,21 +207,15 @@ export function apply(ctx) {
   })
 
   ctx.tools.register({
-    name: 'powerbi_validate',
-    description:
-      'Validate report files, TMDL, and visual field bindings when a TMDL serializer is available. ' +
-      'Use after manual edits or to diagnose a project that does not open correctly.',
-    parameters: PATH_PARAMETERS,
+    name: validateTool.name,
+    description: validateTool.description,
+    parameters: validateTool.inputSchema,
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
-      try {
-        return json(await validateProject(args.path))
-      } catch (error) {
-        return json({ ok: false, error: error.message })
-      }
+      return json(await runValidateTool(args))
     },
   })
 

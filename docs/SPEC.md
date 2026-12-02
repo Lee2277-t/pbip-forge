@@ -139,6 +139,8 @@ node bin/pbip-forge.mjs validate 'regional-strict/north/Sales Performance.pbip' 
 
 PBIP Forge 会从自身目录下的 `.tmdl-validator` 加载组件。安装到其他位置时，可设置 `PBIP_FORGE_TMDL_DIR` 指向该目录。已有经过校验的 `.nupkg` 时，可给安装脚本传 `-Package <路径>`。`--require-tmdl` 要求 `validation.tmdl.status` 为 `passed`，组件缺失或解析失败时返回退出码 `1`。批量构建只有在全部通过后才会交付输出目录。该选项校验 TMDL 模型，报表画面由 Power BI 渲染环境复核。
 
+Codex 和 DSH 可用 `powerbi_validate` 传入 `{"path":"<项目.pbip>","requireTmdl":true}`。组件缺失或解析失败时返回 `ok: false`。字段绑定的已检查数量与未识别表达式见 `validation.bindings`。
+
 `validate` 会使用解析得到的模型字段核对视觉对象的列、度量值、聚合中的字段以及排序引用。`validation.bindings` 返回已检查数量及问题位置。无法解析的高级表达式以 `partial` 标记，需要核对的 JSON Pointer 见 `unverified`。确认断开的绑定会让命令失败。严格批量生成也会在交付前核对写到磁盘的视觉对象。
 
 ---

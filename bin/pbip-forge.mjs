@@ -34,7 +34,7 @@ Usage:
   pbip-forge retention <events.csv> --cohort-from <Monday> --observed-before <date> --output <new-dir> [--require-tmdl] [--json]
   pbip-forge retention <events.csv> --cohort-from <Monday> --observed-before <date> --dry-run [--json]
               Add --column-map <json-file> to select fields in an event export.
-  pbip-forge validate <project.pbip> [--require-tmdl]
+  pbip-forge validate <project.pbip> [--require-tmdl] [--json]
   pbip-forge verify-output <generated-dir> [--json]
   pbip-forge compare-output <baseline-dir> <candidate-dir> [--expect-data-only] [--json | --markdown]
               [--max-removed-row-percent <number>] [--row-keys <json-file>] [--max-removed-key-percent <number>]
@@ -320,7 +320,7 @@ async function main() {
   if (command === 'validate') {
     const target = args._[1]
     if (!target) {
-      console.error('Provide a .pbip path')
+      jsonOrText({ ok: false, error: 'Provide a .pbip path' }, args.flags)
       process.exitCode = 2
       return
     }
@@ -338,7 +338,7 @@ async function main() {
       }
       if (!result.ok) process.exitCode = 1
     } catch (error) {
-      console.error(`ERROR: ${error.message}`)
+      jsonOrText({ ok: false, error: error.message }, args.flags)
       process.exitCode = 1
     }
     return
