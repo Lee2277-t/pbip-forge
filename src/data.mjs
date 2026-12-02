@@ -165,6 +165,7 @@ export function parseDelimited(text, delimiter, { strict = false } = {}) {
   let closedQuote = false
   let line = 1
   let rowLine = 1
+  let trailingBlankLines = 0
   const lineNumbers = []
   const invalid = (message, at = line) => {
     throw new ForgeError(`CSV line ${at}: ${message}`, [{ code: 'csv-syntax', line: at, message }])
@@ -196,6 +197,7 @@ export function parseDelimited(text, delimiter, { strict = false } = {}) {
       field = ''
       closedQuote = false
     } else if (newline) {
+      trailingBlankLines = row.length === 0 && field === '' && !closedQuote ? trailingBlankLines + 1 : 0
       row.push(field)
       rows.push(row)
       if (strict) lineNumbers.push(rowLine)
@@ -212,15 +214,14 @@ export function parseDelimited(text, delimiter, { strict = false } = {}) {
   }
   if (strict && quoted) invalid('Unclosed quoted CSV field', rowLine)
   if (field.length > 0 || row.length > 0 || (strict && closedQuote)) {
+    trailingBlankLines = 0
     row.push(field)
     rows.push(row)
     if (strict) lineNumbers.push(rowLine)
   }
   if (strict) {
-    while (rows.at(-1)?.length === 1 && rows.at(-1)[0] === '') {
-      rows.pop()
-      lineNumbers.pop()
-    }
+    rows.length -= trailingBlankLines
+    lineNumbers.length -= trailingBlankLines
     return { rows, delimiter: sep, lineNumbers }
   }
   if (rows.length > 0 && rows.at(-1).every((cell) => cell === '')) rows.pop()

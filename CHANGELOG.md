@@ -11,6 +11,7 @@
 - Project replacement stages and validates the new files before touching the previous project. A failure during publication restores the previous files, and concurrent Forge builds cannot interleave their output.
 - Batch and retention tools reject unknown request options, including a misspelled `dryRun`, before creating output.
 - Direct CSV builds bind declared columns by header name and reject malformed rows or ambiguous typed values. All CSV entry points accept UTF-8 and BOM-marked UTF-16, including tab-separated exports.
+- Single-column CSVs preserve explicit quoted empty records at the end of the export.
 
 ## 1.0.2 — 2026-11-18
 

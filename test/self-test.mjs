@@ -339,6 +339,21 @@ try {
     }
   })
 
+  await check('CSV keeps an explicit empty record at the end of a one-column export', async () => {
+    const directory = path.join(workDir, 'explicit blank CSV')
+    await fs.mkdir(directory)
+    const csv = path.join(directory, 'feedback.csv')
+    const spec = { name: 'Feedback', model: { tables: [{ name: 'Feedback', csv, header: true,
+      columns: [{ name: 'Comment', type: 'string' }] }] } }
+    for (const [index, ending] of ['', '\r\n\r\n'].entries()) {
+      await fs.writeFile(csv, 'Comment\r\nComment received\r\n""' + ending)
+      const built = await buildProject({ spec }, { outputDir: path.join(directory, String(index)), validate: false })
+      const model = await fs.readFile(path.join(built.modelDir, 'definition', 'tables', 'Feedback.tmdl'), 'utf8')
+      assert.match(model, /\{"Comment received"\}/)
+      assert.equal([...model.matchAll(/\{null\}/g)].length, 1)
+    }
+  })
+
   await check('handles names with spaces and quotes', async () => {
     const odd = {
       name: "Manager's Report",
