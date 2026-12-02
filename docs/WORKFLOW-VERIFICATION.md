@@ -44,9 +44,9 @@ node bin/pbip-forge.mjs compare-output previous-build new-build --expect-data-on
 
 | `scope` | 含义 |
 | --- | --- |
-| `identical` | 输入摘要和交付文件相同。两份目录的位置可以不同。 |
-| `data-only` | 输入内容或内嵌数据变化，模型定义、报表及工程清单保持一致。留存工程还允许聚合 CSV 和随之更新的内层回执发生变化。 |
-| `review-required` | 存在模型定义、报表、其他交付文件的变化，或新增、删除了变体、文件或工程。 |
+| `identical` | 输入摘要和交付文件相同，已记录的留存日期也相同。两份目录的位置可以不同。 |
+| `data-only` | 输入内容或内嵌数据变化，模型定义、报表及工程清单保持一致。留存工程还允许观察截止日向前推进，以及聚合 CSV 和内层回执随之更新。 |
+| `review-required` | 模型、报表或交付结构有变化，或留存起始周改变、观察截止日回退。 |
 
 两份目录完整且属于同一工作流时，普通对比返回退出码 `0`。回执损坏、目录不完整或不同工作流之间的对比返回 `1`。启用 `--expect-data-only` 时，`review-required` 也返回 `1`，并保留差异列表。自定义 M 查询或无法识别为 Forge 内嵌数据表的 TMDL 修改归到模型。回执比较校验文件完整性，来源仍由发送方提供的受信回执确认。
 
@@ -101,6 +101,10 @@ node bin/pbip-forge.mjs refresh examples/refresh/retention.json --json
 ```
 
 该样例按 `CohortWeek` 和 `Channel` 保留既有分群，并允许 `NewUsers` 总计变化 1。新截止日加入一个人数为 1 的分群。成功输出聚合 CSV、可编辑 PBIP 和回执，JSON 返回 `csv`、`project` 和 `receipt` 的最终路径。
+
+新版事件留存回执记录 `retentionWindow.cohortFrom` 和 `retentionWindow.observedBefore`。复核会展示两版日期。即使生成的文件逐字节相同，起始周改变或截止日回退仍会让 `refresh` 和 `compare-output --expect-data-only` 失败。截止日推进但暂无新分群时，也会记为一次 `data-only` 更新。
+
+旧回执继续支持完整性校验和刷新。若基准回执缺少日期，结果会在 `review.retentionWindow.status` 标记 `unavailable`，并给出警告。新交付会写入日期，验收后可作为下一次刷新基准。已记录日期的基准要求候选也提供日期。
 
 ### 可分享的复核报告
 

@@ -103,6 +103,7 @@ export async function runRefresh(args, baseDir = process.cwd()) {
       ? { variants: built.variants.map(variant => ({ ...variant, project: deliveredPath(variant.project) })) }
       : { ...built, project: deliveredPath(built.project), csv: deliveredPath(built.csv), manifest: deliveredPath(built.manifest) }
     warnings.push(...(built.warnings ?? []))
+    if (review.retentionWindow?.status === 'unavailable') warnings.push('Legacy baseline receipt: retention dates are unavailable for comparison.')
     await requireNewDirectory(outputDir, 'Refresh output')
     await rename(candidateDir, outputDir)
     return { ...delivery, ok: true, outputDir, receipt: path.join(outputDir, RECEIPT_FILE), review, warnings }

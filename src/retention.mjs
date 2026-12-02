@@ -3,28 +3,20 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import path from 'node:path'
 import { buildBatch, requireNewDirectory } from './batch.mjs'
 import { mapCsvColumns } from './csv-column-map.mjs'
-import { dateToIso, INLINE_ROW_LIMIT, parseCsv, parseDateValue } from './data.mjs'
+import { DAY_MS, INLINE_ROW_LIMIT, isoCalendarDay, parseCsv } from './data.mjs'
 import { templateCatalog } from './templates.mjs'
 import { RECEIPT_FILE, writeBuildReceipt } from './receipt.mjs'
 import { ForgeError, isObject, writeJson } from './util.mjs'
 
-const DAY = 86_400_000
 const FIELDS = ['UserId', 'EventDate', 'Channel']
 
-function day(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined
-  const date = parseDateValue(value)
-  if (dateToIso(date) !== value) return undefined
-  return Date.parse(value) / DAY
-}
-
 function monday(value) {
-  const weekday = new Date(value * DAY).getUTCDay()
+  const weekday = new Date(value * DAY_MS).getUTCDay()
   return value - (weekday + 6) % 7
 }
 
 function dateLabel(value) {
-  return new Date(value * DAY).toISOString().slice(0, 10)
+  return new Date(value * DAY_MS).toISOString().slice(0, 10)
 }
 
 function invalid(line, column, message, detail = {}) {
@@ -65,7 +57,7 @@ async function aggregate(eventsPath, from, before, columnMap) {
     if (row.length !== headers.length) invalid(line, undefined, hasMap ? `Expected ${headers.length} CSV fields` : 'Expected three CSV fields')
     const [id, date, channel] = positions.map(index => row[index])
     if (!id || id !== id.trim() || /[\x00-\x1f]/.test(id)) invalidEvent(line, 'UserId', 'Expected a nonempty ID without surrounding spaces or control characters')
-    const eventDay = day(date)
+    const eventDay = isoCalendarDay(date)
     if (eventDay === undefined) invalidEvent(line, 'EventDate', 'Expected a valid calendar date in YYYY-MM-DD format')
     if (!channel || channel !== channel.trim() || /[\x00-\x1f]/.test(channel)) {
       invalidEvent(line, 'Channel', 'Expected a nonempty channel without surrounding spaces or control characters')
@@ -128,8 +120,8 @@ export async function buildRetention(args) {
     throw new ForgeError('dryRun and requireTmdl must be booleans')
   }
   if (typeof eventsPath !== 'string' || !eventsPath.trim()) throw new ForgeError('Provide an event CSV path')
-  const from = day(cohortFrom)
-  const before = day(observedBefore)
+  const from = isoCalendarDay(cohortFrom)
+  const before = isoCalendarDay(observedBefore)
   if (from === undefined || from !== monday(from)) throw new ForgeError('cohortFrom must be a Monday in YYYY-MM-DD format')
   if (before === undefined || before < from + 7) throw new ForgeError('observedBefore must be an exclusive date with at least one complete cohort week')
   if (dryRun && requireTmdl) throw new ForgeError('requireTmdl requires project generation')
@@ -155,7 +147,7 @@ export async function buildRetention(args) {
     const batch = await buildBatch(manifest, { outputDir: path.join(stage, 'reports'), requireTmdl })
     if (!batch.ok) throw new ForgeError(batch.error)
     const [variant] = batch.variants
-    await writeBuildReceipt(stage, 'retention', [{ id: 'events', sha256: digest }])
+    await writeBuildReceipt(stage, 'retention', [{ id: 'events', sha256: digest }], { cohortFrom, observedBefore })
     await requireNewDirectory(output, 'Retention output')
     await rename(stage, output)
     published = true

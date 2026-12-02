@@ -138,6 +138,14 @@ export function dateToIso(parts) {
   return `${date}T${pad(parts.h)}:${pad(parts.mi)}:${pad(parts.s)}`
 }
 
+export const DAY_MS = 86_400_000
+
+export function isoCalendarDay(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined
+  if (dateToIso(parseDateValue(value)) !== value) return undefined
+  return Date.parse(value) / DAY_MS
+}
+
 export function parseCsv(bytes) {
   let encoding = 'utf-8'
   if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = 'utf-16le'

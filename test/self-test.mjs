@@ -872,6 +872,71 @@ try {
     await assert.rejects(fs.access(path.join(directory, 'blocked')), { code: 'ENOENT' })
   })
 
+  await check('retention receipts guard observation dates even when generated report files match', async () => {
+    const directory = path.join(workDir, 'retention date review')
+    await fs.mkdir(directory)
+    const eventsPath = fileURLToPath(new URL('../examples/retention-events.csv', import.meta.url))
+    const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory })).stdout)
+    const start = '2026-02-02'
+    const cutoff = '2026-03-10'
+    await run('retention', eventsPath, '--cohort-from', start, '--observed-before', cutoff, '--output', 'last')
+    const baseline = await run('verify-output', 'last')
+    assert.deepEqual(baseline.retentionWindow, { cohortFrom: start, observedBefore: cutoff })
+    const job = { baselineDir: 'last', baselineReceiptSha256: baseline.receiptSha256,
+      retention: { eventsPath, cohortFrom: start, observedBefore: cutoff } }
+    const refresh = async (outputDir, input, overrides = {}) => {
+      await fs.writeFile(path.join(directory, 'job.json'), JSON.stringify({ ...job, outputDir,
+        retention: { ...job.retention, ...input }, ...overrides }))
+      return run('refresh', 'job.json')
+    }
+    const rejects = async (name, input, code) => {
+      await assert.rejects(refresh(name, input), error => {
+        assert.equal(error.code, 1)
+        const result = JSON.parse(error.stdout)
+        assert.equal(result.phase, 'review')
+        assert.equal(result.review.scope, 'review-required')
+        assert.equal(result.review.retentionWindow.issues[0].code, code)
+        assert.match(result.review.reviewMarkdown, /Retention window/)
+        if (code === 'observation-cutoff-rewound') assert.deepEqual(result.review.files, [])
+        return true
+      })
+      await assert.rejects(fs.access(path.join(directory, name)), { code: 'ENOENT' })
+    }
+    await rejects('rewound', { observedBefore: '2026-03-09' }, 'observation-cutoff-rewound')
+    await rejects('changed-start', { cohortFrom: '2026-01-26' }, 'cohort-start-changed')
+
+    const advanced = await refresh('advanced', { observedBefore: '2026-03-11' })
+    assert.deepEqual(advanced.review.files, [])
+    assert.equal(advanced.review.scope, 'data-only')
+    assert.equal(advanced.review.retentionWindow.status, 'checked')
+    assert.deepEqual((await run('verify-output', 'advanced')).retentionWindow, { cohortFrom: start, observedBefore: '2026-03-11' })
+
+    await fs.cp(path.join(directory, 'last'), path.join(directory, 'legacy'), { recursive: true })
+    const oldReceipt = path.join(directory, 'legacy', 'build-receipt.json')
+    const contents = JSON.parse(await fs.readFile(oldReceipt, 'utf8'))
+    delete contents.retentionWindow
+    await fs.writeFile(oldReceipt, JSON.stringify(contents))
+    const legacy = await run('verify-output', 'legacy')
+    assert.equal(legacy.ok, true)
+    assert.equal(legacy.retentionWindow, undefined)
+    const recovered = await refresh('legacy-update', {}, { baselineDir: 'legacy', baselineReceiptSha256: legacy.receiptSha256 })
+    assert.equal(recovered.ok, true, recovered.error)
+    assert.equal(recovered.review.retentionWindow.status, 'unavailable')
+    assert.ok(recovered.warnings.some(warning => /Legacy baseline receipt/.test(warning)))
+    await assert.rejects(run('compare-output', 'last', 'legacy', '--expect-data-only'), error => {
+      const result = JSON.parse(error.stdout)
+      assert.equal(error.code, 1)
+      assert.equal(result.retentionWindow.issues[0].code, 'candidate-window-missing')
+      return true
+    })
+    await fs.writeFile(oldReceipt, JSON.stringify({ ...contents, retentionWindow: { cohortFrom: start, observedBefore: '2026-02-30' } }))
+    await assert.rejects(run('verify-output', 'legacy'), error => {
+      assert.match(JSON.parse(error.stdout).error, /invalid retention window/)
+      return true
+    })
+    assert.equal((await run('verify-output', 'last')).receiptSha256, baseline.receiptSha256)
+  })
+
   await check('delivery comparison explains measure, binding and layout changes and flags tampering', async () => {
     const root = path.join(workDir, 'version review')
     await fs.mkdir(root)

@@ -17,6 +17,7 @@
 - Guarded batch refresh through the CLI, Codex MCP and DSH, with delivery only after receipt, data-only and configured business checks pass.
 - Verification returns a receipt fingerprint. Refresh and delivery comparison can require the fingerprint of the previously accepted baseline.
 - Guarded refresh can ingest event exports and deliver updated cohort retention reports under the same business checks.
+- Event-retention receipts record the observation window. Guarded refresh blocks a rewound cutoff or a changed cohort start, even when report files are identical.
 
 ## 1.0.2 — 2026-11-18
 

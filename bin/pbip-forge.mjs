@@ -375,7 +375,10 @@ async function main() {
     }
     if (args.flags.markdown) process.stdout.write(result.review?.reviewMarkdown ?? renderReviewMarkdown(result))
     else if (args.flags.json) console.log(JSON.stringify(result, null, 2))
-    else if (result.ok) console.log(`Delivered ${result.variants?.length ?? 1} project(s) in ${result.outputDir} (${result.review.scope})`)
+    else if (result.ok) {
+      console.log(`Delivered ${result.variants?.length ?? 1} project(s) in ${result.outputDir} (${result.review.scope})`)
+      for (const warning of result.warnings) console.log(`  warning: ${warning}`)
+    }
     else console.error(`Refresh stopped during ${result.phase}: ${result.error}`)
     if (!result.ok) process.exitCode = 1
     return
@@ -445,6 +448,11 @@ async function main() {
         }
       }
       if (result.error) console.error(result.error)
+      if (result.retentionWindow) {
+        const { status, baseline, candidate, issues } = result.retentionWindow
+        console.log(`Retention window: ${status} (${baseline?.observedBefore ?? 'unknown'} → ${candidate?.observedBefore ?? 'unknown'})`)
+        for (const issue of issues) console.error(`${issue.code}: ${issue.message}`)
+      }
       for (const violation of result.rowPolicy?.violations ?? []) {
         console.error(`${violation.code}: ${violation.path}${violation.reason ? ` (${violation.reason})` : ''}`)
       }

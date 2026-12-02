@@ -20,7 +20,7 @@ const scopes = new Map([
 ])
 
 export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
-  const { baseline, candidate, evidence, baselinePin, rowPolicy, keyPolicy } = result
+  const { baseline, candidate, evidence, baselinePin, retentionWindow, rowPolicy, keyPolicy } = result
   const pinMismatch = baselinePin?.status === 'mismatch'
   let outcome = 'Comparison incomplete'
   if (result.scope) outcome = result.ok ? scopes.get(result.scope) : 'Blocked by review checks'
@@ -48,6 +48,12 @@ export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
       baselinePin.expectedSha256, baselinePin.observedSha256, baselinePin.status,
     ]])
   }
+  if (retentionWindow) {
+    table(lines, 'Retention window', ['Delivery', 'Cohort start', 'Observation cutoff (exclusive)'], [
+      ['Baseline', retentionWindow.baseline?.cohortFrom, retentionWindow.baseline?.observedBefore],
+      ['Candidate', retentionWindow.candidate?.cohortFrom, retentionWindow.candidate?.observedBefore],
+    ])
+  }
   table(lines, 'Receipt issues', ['Delivery', 'Issue', 'Relative file'], [
     ...(baseline?.issues ?? []).map(issue => ['Baseline', issue.code, issue.path]),
     ...(candidate?.issues ?? []).map(issue => ['Candidate', issue.code, issue.path]),
@@ -55,10 +61,15 @@ export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
 
   const checks = []
   if (expectDataOnly && result.scope) checks.push(['Data-only updates', 'Stable report and model definition', result.scope === 'review-required' ? 'Blocked' : 'Passed'])
+  if (retentionWindow) {
+    const outcomes = { checked: 'Passed', unavailable: 'Unavailable for legacy receipts', 'review-required': 'Review required' }
+    checks.push(['Retention window', 'Stable cohort start and nondecreasing observation cutoff', outcomes[retentionWindow.status]])
+  }
   if (rowPolicy) checks.push(['Whole-row removal', `${rowPolicy.maxRemovedRowPercent}%`, rowPolicy.violations.length ? 'Blocked' : 'Passed'])
   if (keyPolicy) checks.push(['Business-key removal', `${keyPolicy.maxRemovedKeyPercent}%`, keyPolicy.violations.length ? 'Blocked' : 'Passed'])
   table(lines, 'Review checks', ['Check', 'Limit', 'Outcome'], checks)
   table(lines, 'Policy issues', ['Issue', 'Location', 'Detail'], [
+    ...(retentionWindow?.issues ?? []).map(issue => [issue.code, 'Retention window', issue.message]),
     ...(rowPolicy?.violations ?? []).map(issue => [issue.code, issue.path, issue.reason ?? `${issue.removedPercent}% removed`]),
     ...(keyPolicy?.violations ?? []).map(issue => [issue.code, issue.path ?? issue.table, issue.reason ?? `${issue.removedPercent}% removed`]),
     ...(result.numericIssues ?? []).map(issue => [issue.code, issue.path, issue.column]),

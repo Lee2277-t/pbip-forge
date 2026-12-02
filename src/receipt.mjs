@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
+import { isoCalendarDay } from './data.mjs'
 import { buildMeasureGraph, indirectMeasureUses } from './dax-dependencies.mjs'
 import { compareKeyedRows, normalizeRowKeys } from './keyed-rows.mjs'
 import { renderReviewMarkdown } from './review-markdown.mjs'
@@ -35,9 +36,10 @@ async function inventory(root) {
   return [...files.keys()].sort().map(name => ({ path: name, sha256: files.get(name) }))
 }
 
-export async function writeBuildReceipt(directory, workflow, inputs) {
+export async function writeBuildReceipt(directory, workflow, inputs, retentionWindow) {
   const orderedInputs = [...inputs].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-  const receipt = { schema: SCHEMA, workflow, inputs: orderedInputs, files: await inventory(directory) }
+  const receipt = { schema: SCHEMA, workflow, ...(retentionWindow ? { retentionWindow } : {}),
+    inputs: orderedInputs, files: await inventory(directory) }
   await writeJson(path.join(directory, RECEIPT_FILE), receipt)
 }
 
@@ -63,6 +65,15 @@ async function inspectOutput(outputDir) {
     || !Array.isArray(receipt.files) || receipt.files.length === 0) {
     throw new ForgeError('Invalid or unsupported build receipt')
   }
+  const { retentionWindow } = receipt
+  if (retentionWindow !== undefined) {
+    const from = isoCalendarDay(retentionWindow?.cohortFrom)
+    const before = isoCalendarDay(retentionWindow?.observedBefore)
+    if (receipt.workflow !== 'retention' || !isObject(retentionWindow) || Object.keys(retentionWindow).length !== 2
+      || from === undefined || new Date(retentionWindow.cohortFrom).getUTCDay() !== 1 || before === undefined || before < from + 7) {
+      throw new ForgeError('Build receipt contains an invalid retention window')
+    }
+  }
   const inputs = new Map(receipt.inputs.map(({ id, sha256 }) => [id, sha256]))
   if (inputs.size !== receipt.inputs.length) throw new ForgeError('Build receipt contains duplicate input IDs')
 
@@ -84,6 +95,7 @@ async function inspectOutput(outputDir) {
   const result = {
     ok: issues.length === 0, outputDir: directory, receipt: receiptPath, workflow: receipt.workflow,
     receiptSha256: createHash('sha256').update(receiptBytes).digest('hex'),
+    ...(retentionWindow ? { retentionWindow } : {}),
     expectedFiles: expected.size, actualFiles: actual.size, issues,
   }
   return { result, inputs, files: actual }
@@ -259,6 +271,25 @@ async function classifyFile(file, baselineDir, candidateDir, workflow, [oldLooku
   return { area: 'other' }
 }
 
+function compareRetentionWindows(baseline, candidate) {
+  if (baseline.workflow !== 'retention') return undefined
+  const before = baseline.retentionWindow
+  const after = candidate.retentionWindow
+  const issues = []
+  if (before && !after) {
+    issues.push({ code: 'candidate-window-missing', message: 'The candidate receipt is missing the retention window' })
+  } else if (before && after) {
+    if (before.cohortFrom !== after.cohortFrom) {
+      issues.push({ code: 'cohort-start-changed', message: 'The retention cohort start changed' })
+    }
+    if (after.observedBefore < before.observedBefore) {
+      issues.push({ code: 'observation-cutoff-rewound', message: 'The retention observation cutoff moved backward' })
+    }
+  }
+  const status = issues.length ? 'review-required' : before && after ? 'checked' : 'unavailable'
+  return { status, baseline: before, candidate: after, issues }
+}
+
 async function compareDeliveries(args) {
   try {
     const { baselineDir, candidateDir, expectDataOnly = false, maxRemovedRowPercent, rowKeys, maxRemovedKeyPercent } = args ?? {}
@@ -297,10 +328,17 @@ async function compareDeliveries(args) {
       const classification = await classifyFile(change, baseline.outputDir, candidate.outputDir, baseline.workflow, lookups)
       files.push({ ...detail, path: key, ...classification })
     }
+    const retentionWindow = compareRetentionWindows(baseline, candidate)
+    const windowAdvanced = retentionWindow?.status === 'checked'
+      && retentionWindow.candidate.observedBefore > retentionWindow.baseline.observedBefore
     const dataOnly = inputs.every(input => input.code === 'modified')
       && files.every(file => file.code === 'modified' && ['embedded-data', 'source-data', 'nested-receipt'].includes(file.area))
-      && (inputs.length > 0 || files.some(file => file.area === 'embedded-data' || file.area === 'source-data'))
-    const scope = inputs.length + files.length === 0 ? 'identical' : dataOnly ? 'data-only' : 'review-required'
+      && (windowAdvanced || inputs.length > 0 || files.some(file => file.area === 'embedded-data' || file.area === 'source-data'))
+    let scope = 'review-required'
+    if (!retentionWindow?.issues.length) {
+      if (!windowAdvanced && inputs.length + files.length === 0) scope = 'identical'
+      else if (dataOnly) scope = 'data-only'
+    }
     const keyedTables = keys.size ? await compareKeyedTables(oldOutput, newOutput, keys) : undefined
     const keyPolicy = maxRemovedKeyPercent === undefined ? undefined : { maxRemovedKeyPercent, violations: [] }
     if (keyPolicy) {
@@ -328,13 +366,15 @@ async function compareDeliveries(args) {
       total.issue ? [{ table: entry.table, path: entry.candidatePath ?? entry.baselinePath, column: total.column, code: total.issue }] : []
     )))
     let error
-    if (keyedTables?.some(entry => entry.status === 'unavailable')) error = 'At least one configured business key could not be compared'
+    if (expectDataOnly && retentionWindow?.issues.length) error = retentionWindow.issues[0].message
+    else if (keyedTables?.some(entry => entry.status === 'unavailable')) error = 'At least one configured business key could not be compared'
     else if (keyPolicy?.violations.length) error = 'A configured table exceeded the key removal limit'
     else if (rowPolicy?.violations.length) error = 'An existing table exceeded the row removal limit or could not be compared'
     else if (numericIssues.length) error = 'At least one numeric total could not be checked or exceeded its delta limit'
     else if (expectDataOnly && scope === 'review-required') error = 'The comparison found changes that require review'
     const ok = error === undefined
     return { ok, scope, workflow: baseline.workflow, baseline, candidate, evidence, inputs, files, ...pin,
+      ...(retentionWindow ? { retentionWindow } : {}),
       ...(keyedTables ? { keyedTables } : {}), ...(rowPolicy ? { rowPolicy } : {}),
       ...(keyPolicy ? { keyPolicy } : {}), ...(numericIssues.length ? { numericIssues } : {}), ...(ok ? {} : { error }) }
   } catch (error) {
