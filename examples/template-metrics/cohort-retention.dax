@@ -1,0 +1,14 @@
+// Run against the project built from this template's batchExample.
+EVALUATE
+ADDCOLUMNS(
+    UNION(
+        ROW("Metric", "New users", "Actual", [New Users], "Expected", 660),
+        ROW("Metric", "Week one retention", "Actual", [Week 1 Retention], "Expected", 281.0 / 605),
+        ROW("Metric", "Week four retention", "Actual", [Week 4 Retention], "Expected", 31.0 / 140),
+        ROW("Metric", "Matched week one", "Actual", CALCULATE([Matched Cohort Rate], 'Retention Weeks'[Week] = 1), "Expected", 57.0 / 140),
+        ROW("Metric", "Observed zero", "Actual", CALCULATE([Retention Rate], 'Retention Weeks'[Week] = 3, 'Cohorts'[Channel] = "Events"), "Expected", 0),
+        ROW("Metric", "Unobserved week four", "Actual", CALCULATE([Week 4 Retention], 'Cohorts'[CohortWeek] = DATE(2026, 2, 2)), "Expected", BLANK())
+    ),
+    "Pass", IF(ISBLANK([Expected]), ISBLANK([Actual]), NOT ISBLANK([Actual]) && ABS([Actual] - [Expected]) < 0.000001)
+)
+ORDER BY [Metric]

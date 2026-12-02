@@ -1,7 +1,7 @@
 import path from 'node:path'
 import {
   ForgeError, ensureArray, ensureDir, firstDefined, isObject, literalString,
-  round, shortId, uuid, writeJson,
+  round, safeFileBase, shortId, uuid, writeJson,
 } from './util.mjs'
 
 const REPORT_SCHEMA = 'https://developer.microsoft.com/json-schemas/fabric/item/report/definition/report/1.3.0/schema.json'
@@ -337,6 +337,11 @@ function visualObjects(spec, def) {
 
   const title = titleObjects(spec)
   if (title) Object.assign(container, title)
+  if (typeof spec.altText === 'string' && spec.altText.trim()) {
+    container.general = [{ properties: {
+      altText: { expr: { Literal: { Value: literalString(spec.altText) } } },
+    } }]
+  }
   if (spec.legend !== undefined) {
     objects.legend = [{
       properties: { show: { expr: { Literal: { Value: spec.legend ? 'true' : 'false' } } } },
@@ -395,7 +400,7 @@ function sortDefinition(spec, index, context) {
   }
 }
 
-function buildVisual(spec, index, context, forcedPosition) {
+function buildVisual(spec, index, context, forcedPosition, name = shortId()) {
   const { key, raw, definition } = normalizeVisualType(spec)
   if (!definition) {
     throw new ForgeError(`${context}: unsupported visual type "${raw}". Use a supported type or pass "roles" with an explicit "visualType".`)
@@ -428,6 +433,32 @@ function buildVisual(spec, index, context, forcedPosition) {
   const { objects, container } = visualObjects(spec, definition)
   if (objects) visual.objects = objects
   if (container) visual.visualContainerObjects = container
+  if (spec.percentageHeatmap !== undefined) {
+    const { field, lowColor, highColor } = spec.percentageHeatmap ?? {}
+    const colors = [lowColor, highColor].every(color => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color))
+    if (key !== 'matrix' || !colors || !field) {
+      throw new ForgeError(`${context}: percentageHeatmap requires a matrix, a values measure, and two hex colors`)
+    }
+    const source = resolveField(field, index, `${context} percentageHeatmap`)
+    const queryRef = projection(source).queryRef
+    if (source.kind !== 'measure' || !queryState.Values?.projections.some(value => value.queryRef === queryRef)) {
+      throw new ForgeError(`${context}: percentageHeatmap field must be a measure in the matrix values`)
+    }
+    const literal = Value => ({ Literal: { Value } })
+    const gradient = {
+      min: { color: literal(literalString(lowColor)), value: literal('0D') },
+      max: { color: literal(literalString(highColor)), value: literal('1D') },
+      nullColoringStrategy: { strategy: literal("'noColor'") },
+    }
+    const rule = { Input: { SelectRef: { ExpressionName: queryRef } }, FillRule: { linearGradient2: gradient } }
+    visual.objects ??= {}
+    visual.objects.values = [{
+      properties: { backColor: { solid: { color: { expr: { FillRule: rule } } } } },
+      selector: { data: [{ dataViewWildcard: { matchingOption: 1 } }], metadata: queryRef },
+    }]
+    visual.visualContainerObjects ??= {}
+    visual.visualContainerObjects.stylePreset = [{ properties: { name: { expr: literal("'None'") } } }]
+  }
   visual.drillFilterOtherVisuals = true
 
   const position = {
@@ -441,7 +472,7 @@ function buildVisual(spec, index, context, forcedPosition) {
 
   return {
     $schema: VISUAL_SCHEMA,
-    name: shortId(),
+    name,
     position,
     visual,
   }
@@ -544,9 +575,10 @@ async function writeTheme(dir, theme, baseDir) {
   } else {
     value = { ...DEFAULT_THEME }
   }
-  if (!value.name) value.name = 'PBIP Forge'
-  await writeJson(path.join(dir, 'StaticResources', 'RegisteredResources', 'theme.json'), value)
-  return value
+  const label = safeFileBase(String(value.name ?? '').replace(/\.json$/i, ''), 'PBIP Forge')
+  const name = `Theme - ${label}.json`
+  await writeJson(path.join(dir, 'StaticResources', 'RegisteredResources', name), { ...value, name })
+  return name
 }
 
 export function validateReportSpec(report, index) {
@@ -584,7 +616,7 @@ export function validateReportSpec(report, index) {
   return errors
 }
 
-export async function buildReport({ dir, projectName, report, index, baseDir }) {
+export async function buildReport({ dir, projectName, report, index, baseDir, ids = { uuid, shortId } }) {
   const definition = path.join(dir, 'definition')
   const pagesDir = path.join(definition, 'pages')
   await ensureDir(pagesDir)
@@ -602,7 +634,7 @@ export async function buildReport({ dir, projectName, report, index, baseDir }) 
   await writeJson(path.join(dir, '.platform'), {
     $schema: PLATFORM_SCHEMA,
     metadata: { type: 'Report', displayName: projectName },
-    config: { version: '2.0', logicalId: uuid() },
+    config: { version: '2.0', logicalId: ids.uuid('report') },
   })
 
   await writeJson(path.join(dir, 'definition.pbir'), {
@@ -624,7 +656,7 @@ export async function buildReport({ dir, projectName, report, index, baseDir }) 
       ...(theme
         ? {
             customTheme: {
-              name: 'theme.json',
+              name: theme,
               reportVersionAtImport: '5.64',
               type: 'RegisteredResources',
             },
@@ -642,7 +674,7 @@ export async function buildReport({ dir, projectName, report, index, baseDir }) 
         ? [{
             name: 'RegisteredResources',
             type: 'RegisteredResources',
-            items: [{ name: 'theme.json', path: 'theme.json', type: 'CustomTheme' }],
+            items: [{ name: theme, path: theme, type: 'CustomTheme' }],
           }]
         : []),
     ],
@@ -667,7 +699,7 @@ export async function buildReport({ dir, projectName, report, index, baseDir }) 
 
   for (const [pageIndex, originalPage] of pages.entries()) {
     const page = layoutPage(originalPage, pageIndex, warnings)
-    const pageName = shortId()
+    const pageName = ids.shortId('page', pageIndex)
     pageOrder.push(pageName)
     const pageDir = path.join(pagesDir, pageName)
     const visualsDir = path.join(pageDir, 'visuals')
@@ -695,6 +727,7 @@ export async function buildReport({ dir, projectName, report, index, baseDir }) 
           z: spec.z,
           tabOrder: spec.tabOrder,
         },
+        ids.shortId('visual', pageIndex, visualIndex),
       )
       await writeJson(path.join(visualsDir, visual.name, 'visual.json'), visual)
       visualCount++

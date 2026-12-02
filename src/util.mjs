@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -16,6 +16,23 @@ export function fail(message, details = []) {
 
 export const uuid = () => randomUUID()
 export const shortId = () => randomBytes(10).toString('hex')
+
+const projectNamespace = Buffer.from('a0a9938ed7a84ca5ab664692d93d79e1', 'hex')
+
+export function projectIds(identity) {
+  if (identity === undefined) return { uuid, shortId }
+  const name = (parts) => JSON.stringify([identity, ...parts])
+  return {
+    uuid: (...parts) => {
+      const bytes = createHash('sha1').update(projectNamespace).update(name(parts)).digest()
+      bytes[6] = (bytes[6] & 0x0f) | 0x50
+      bytes[8] = (bytes[8] & 0x3f) | 0x80
+      const hex = bytes.toString('hex', 0, 16)
+      return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+    },
+    shortId: (...parts) => createHash('sha256').update(name(parts)).digest('hex').slice(0, 20),
+  }
+}
 
 const RESERVED = new Set([
   'model', 'database', 'table', 'column', 'measure', 'relationship', 'role',
@@ -79,7 +96,12 @@ export function round(value, digits = 2) {
 }
 
 export function mString(value) {
-  return `"${String(value).replaceAll('"', '""')}"`
+  const text = String(value).replaceAll('#(', '#(#)(').replaceAll('"', '""')
+    .replaceAll('\r', '#(cr)').replaceAll('\n', '#(lf)').replaceAll('\t', '#(tab)')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (character) => (
+      `#(${character.charCodeAt(0).toString(16).padStart(4, '0')})`
+    ))
+  return `"${text}"`
 }
 
 export function mField(name) {

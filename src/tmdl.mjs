@@ -177,7 +177,7 @@ function renderModel(model) {
   return out
 }
 
-export async function buildSemanticModel({ dir, projectName, model }) {
+export async function buildSemanticModel({ dir, projectName, model, logicalId = uuid() }) {
   const definition = path.join(dir, 'definition')
   const tablesDir = path.join(definition, 'tables')
   const rolesDir = path.join(definition, 'roles')
@@ -188,7 +188,7 @@ export async function buildSemanticModel({ dir, projectName, model }) {
   await writeJson(path.join(dir, '.platform'), {
     $schema: PLATFORM_SCHEMA,
     metadata: { type: 'SemanticModel', displayName: projectName },
-    config: { version: '2.0', logicalId: uuid() },
+    config: { version: '2.0', logicalId },
   })
 
   await writeJson(path.join(dir, 'definition.pbism'), {

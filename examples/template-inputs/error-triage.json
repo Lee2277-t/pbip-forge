@@ -1,0 +1,5 @@
+{
+  "id": "error-triage-example",
+  "templateId": "error-triage",
+  "variants": [{ "id": "imported", "csv": "error-triage.csv" }]
+}

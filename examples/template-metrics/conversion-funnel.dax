@@ -1,0 +1,12 @@
+// Run against the project built from this template's batchExample.
+EVALUATE
+ADDCOLUMNS(
+    UNION(
+        ROW("Metric", "Visitors", "Actual", [Visitors], "Expected", 4015),
+        ROW("Metric", "Overall conversion", "Actual", [Overall Conversion], "Expected", 475.0 / 4015),
+        ROW("Metric", "Activation conversion", "Actual", CALCULATE([Stage Conversion], 'Funnel Stages'[Step] = 3), "Expected", 1300.0 / 2259),
+        ROW("Metric", "Entry has no prior stage", "Actual", CALCULATE([Stage Conversion], 'Funnel Stages'[Step] = 1), "Expected", BLANK())
+    ),
+    "Pass", IF(ISBLANK([Expected]), ISBLANK([Actual]), NOT ISBLANK([Actual]) && ABS([Actual] - [Expected]) < 0.000001)
+)
+ORDER BY [Metric]

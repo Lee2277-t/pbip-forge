@@ -1,0 +1,113 @@
+{
+  "description": "Filter entry weeks and compare retention by age, with a second trend for cohorts observed through week 4.",
+  "table": "Cohorts",
+  "input": {
+    "rowGrain": "One acquisition week and channel, with unique entrants assigned to a single cohort.",
+    "notes": "Count unique cohort members active in each exact return week. Leave unobserved weeks blank and enter 0 for an observed week with nobody active.",
+    "csvExample": "examples/template-inputs/cohort-retention.csv",
+    "batchExample": "examples/template-inputs/cohort-retention.json"
+  },
+  "spec": {
+    "name": "Weekly Cohort Retention",
+    "theme": {
+      "name": "Weekly Cohort Retention",
+      "background": "#EDF6F7",
+      "foreground": "#1B3340",
+      "tableAccent": "#145D69",
+      "dataColors": ["#176F7E", "#945424", "#455E96", "#72567D"],
+      "visualStyles": {
+        "page": { "*": { "background": [{ "color": { "solid": { "color": "#EDF6F7" } }, "transparency": 0 }] } },
+        "*": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#FFFFFF" } }, "transparency": 0 }], "title": [{ "fontFamily": "Segoe UI", "fontSize": 13, "fontColor": { "solid": { "color": "#1B3340" } }, "bold": true, "heading": "Heading2" }] } },
+        "textbox": { "*": { "background": [{ "show": false }] } },
+        "cardVisual": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#DAEEF1" } }, "transparency": 0 }], "value": [{ "fontFamily": "Segoe UI", "fontSize": 30, "fontColor": { "solid": { "color": "#145D69" } }, "bold": true }], "label": [{ "show": false }], "layout": [{ "backgroundShow": false }] } },
+        "pivotTable": { "*": { "columnHeaders": [{ "autoSizeColumnWidth": true, "columnAdjustment": "growToFit", "backColor": { "solid": { "color": "#EDF6F7" } }, "fontColor": { "solid": { "color": "#1B3340" } }, "bold": true }], "rowHeaders": [{ "fontColor": { "solid": { "color": "#1B3340" } } }], "grid": [{ "rowPadding": 8, "gridVertical": false }] } },
+        "lineChart": { "*": { "lineStyles": [{ "showMarker": true }] } }
+      }
+    },
+    "model": { "tables": [
+      {
+        "name": "Cohorts",
+        "columns": [
+          { "name": "CohortWeek", "type": "date", "description": "Start of the acquisition week. Use one week convention and one row per week and channel.", "format": "MMM d, yyyy" },
+          { "name": "Channel", "type": "string", "description": "Acquisition channel at first use. Assign each user to just one cohort and channel." },
+          { "name": "NewUsers", "type": "int64", "description": "Unique users entering this cohort." },
+          { "name": "Week1", "type": "int64", "description": "Unique cohort members active in week 1 after entry. Leave blank until the week is complete. Use 0 for a completed week with no active users." },
+          { "name": "Week2", "type": "int64", "description": "Unique cohort members active in week 2 after entry. Leave blank until the week is complete. Use 0 for a completed week with no active users." },
+          { "name": "Week3", "type": "int64", "description": "Unique cohort members active in week 3 after entry. Leave blank until the week is complete. Use 0 for a completed week with no active users." },
+          { "name": "Week4", "type": "int64", "description": "Unique cohort members active in week 4 after entry. Leave blank until the week is complete. Use 0 for a completed week with no active users." }
+        ],
+        "rows": [
+          ["2026-09-07", "Organic", 300, 147, 118, 96, 84],
+          ["2026-09-07", "Paid Search", 680, 287, 198, 163, 141],
+          ["2026-09-14", "Organic", 332, 168, 130, 112, 101],
+          ["2026-09-14", "Paid Search", 750, 322, 212, 181, 160],
+          ["2026-09-21", "Organic", 375, 201, 159, 136, 119],
+          ["2026-09-21", "Paid Search", 820, 335, 229, 188, 172],
+          ["2026-09-28", "Organic", 436, 256, 194, 163, 144],
+          ["2026-09-28", "Paid Search", 975, 398, 275, 218, 190],
+          ["2026-10-05", "Organic", 483, 291, 221, 180, null],
+          ["2026-10-05", "Paid Search", 1060, 420, 289, 226, null],
+          ["2026-10-12", "Organic", 529, 332, 248, null, null],
+          ["2026-10-12", "Paid Search", 1190, 489, 320, null, null],
+          ["2026-10-19", "Organic", 582, 352, null, null, null],
+          ["2026-10-19", "Paid Search", 1300, 501, null, null, null],
+          ["2026-10-26", "Organic", 590, null, null, null, null],
+          ["2026-10-26", "Paid Search", 1280, null, null, null, null]
+        ],
+        "measures": [
+          { "name": "New Users", "expression": "SUM('Cohorts'[NewUsers])", "format": "#,##0" },
+          { "name": "Eligible Users", "expression": "VAR AgeWeek = SELECTEDVALUE('Retention Weeks'[Week])\nRETURN SUMX('Cohorts', VAR ActiveCount = SWITCH(AgeWeek, 1, 'Cohorts'[Week1], 2, 'Cohorts'[Week2], 3, 'Cohorts'[Week3], 4, 'Cohorts'[Week4]) RETURN IF(NOT ISBLANK(ActiveCount), 'Cohorts'[NewUsers]))", "format": "#,##0" },
+          { "name": "Active Users", "expression": "VAR AgeWeek = SELECTEDVALUE('Retention Weeks'[Week])\nRETURN SUMX('Cohorts', SWITCH(AgeWeek, 1, 'Cohorts'[Week1], 2, 'Cohorts'[Week2], 3, 'Cohorts'[Week3], 4, 'Cohorts'[Week4]))", "format": "#,##0" },
+          { "name": "Retention Rate", "expression": "DIVIDE([Active Users], [Eligible Users])", "format": "0.0%" },
+          { "name": "Week 1 Retention", "expression": "CALCULATE([Retention Rate], 'Retention Weeks'[Week] = 1)", "format": "0.0%" },
+          { "name": "Week 4 Retention", "expression": "CALCULATE([Retention Rate], 'Retention Weeks'[Week] = 4)", "format": "0.0%" },
+          { "name": "Matched Cohort Rate", "expression": "CALCULATE([Retention Rate], KEEPFILTERS(NOT ISBLANK('Cohorts'[Week4])))", "format": "0.0%", "description": "Retention among the selected cohort and channel rows with a completed fourth week. The same eligible population is used at every age." },
+          { "name": "Users Observed Through Week 4", "expression": "COALESCE(CALCULATE([New Users], KEEPFILTERS(NOT ISBLANK('Cohorts'[Week4]))), 0)", "format": "#,##0" }
+        ]
+      },
+      {
+        "name": "Retention Weeks",
+        "columns": [
+          { "name": "Week", "type": "int64", "description": "Week offset after cohort entry." },
+          { "name": "Age", "type": "string", "description": "Aligned comparison age." }
+        ],
+        "rows": [
+          [1, "Week 1"],
+          [2, "Week 2"],
+          [3, "Week 3"],
+          [4, "Week 4"]
+        ]
+      }
+    ] },
+    "pages": [
+      {
+        "title": "Which cohorts keep coming back?", "displayName": "Cohort heatmap", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Which cohorts keep coming back?", "fontSize": 30, "color": "#1B3340", "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Compare acquisition weeks at the same age. Blank cells mean the observation week is still open or has no eligible users.", "fontSize": 12, "color": "#1B3340", "bold": false, "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Entry date range", "altText": "Choose the first and last entry dates to filter the cohorts on this page.", "field": "Cohorts[CohortWeek]", "slicerMode": "Between", "x": 32, "y": 122, "width": 320, "height": 104 },
+          { "type": "slicer", "title": "Acquisition channel", "altText": "Limit the heatmap and trend to selected acquisition channels.", "field": "Cohorts[Channel]", "slicerMode": "Dropdown", "x": 368, "y": 122, "width": 204, "height": 104 },
+          { "type": "card", "title": "New users", "altText": "Unique new users across all selected cohorts.", "values": ["Cohorts[New Users]"], "x": 588, "y": 122, "width": 180, "height": 104 },
+          { "type": "card", "title": "Week 1 retention", "altText": "Weighted retention among cohorts whose first return week has ended.", "values": ["Cohorts[Week 1 Retention]"], "x": 784, "y": 122, "width": 224, "height": 104 },
+          { "type": "card", "title": "Week 4 retention", "altText": "Weighted retention among cohorts whose fourth return week has ended.", "values": ["Cohorts[Week 4 Retention]"], "x": 1024, "y": 122, "width": 224, "height": 104 },
+          { "type": "matrix", "title": "Share active by cohort and week since entry", "altText": "Rows are entry weeks. Columns are weeks since entry. The shading uses a fixed 0 to 100 percent scale. Blank cells lack an eligible denominator.", "rows": ["Cohorts[CohortWeek]"], "values": ["Cohorts[Retention Rate]"], "columns": ["Retention Weeks[Age]"], "percentageHeatmap": { "field": "Cohorts[Retention Rate]", "lowColor": "#F0F7F8", "highColor": "#76BAC7" }, "x": 32, "y": 246, "width": 752, "height": 442 },
+          { "type": "line", "title": "Retention by week since entry", "altText": "Retention rate includes all cohorts observed at each week. Matched cohort rate uses the same cohort and channel rows observed through week 4 at every point.", "category": "Retention Weeks[Age]", "values": ["Cohorts[Retention Rate]", "Cohorts[Matched Cohort Rate]"], "legend": true, "sort": { "field": "Retention Weeks[Age]", "direction": "asc" }, "x": 804, "y": 246, "width": 444, "height": 270 },
+          { "type": "textbox", "text": "Matched Cohort Rate follows the same users in cohorts with four completed weeks.", "fontSize": 12, "color": "#1B3340", "bold": false, "x": 804, "y": 527, "width": 444, "height": 54 },
+          { "type": "card", "title": "Users with four observed weeks", "altText": "Selected users with a completed fourth week. This is the common denominator for the matched cohort trend.", "values": ["Cohorts[Users Observed Through Week 4]"], "x": 804, "y": 591, "width": 444, "height": 97 }
+        ]
+      },
+      {
+        "title": "How many users had time to return?", "displayName": "Retention denominators", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "How many users had time to return?", "fontSize": 30, "color": "#1B3340", "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Select a cohort or channel to see the active users and eligible population behind each retention rate.", "fontSize": 12, "color": "#1B3340", "bold": false, "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Acquisition channel", "altText": "Filter the denominators to selected acquisition channels.", "field": "Cohorts[Channel]", "slicerMode": "Dropdown", "x": 32, "y": 122, "width": 239, "height": 92 },
+          { "type": "slicer", "title": "Cohort entry week", "altText": "Select a cohort to see its observed trajectory without changes in cohort mix.", "field": "Cohorts[CohortWeek]", "slicerMode": "Dropdown", "x": 291, "y": 122, "width": 255, "height": 92 },
+          { "type": "card", "title": "New users in selection", "altText": "Cohort members in the selection before observation-window eligibility is applied.", "values": ["Cohorts[New Users]"], "x": 568, "y": 122, "width": 330, "height": 92 },
+          { "type": "bar", "title": "Eligible users by observed week", "altText": "Counts cohort members only when the corresponding retention window is complete.", "category": "Retention Weeks[Age]", "values": ["Cohorts[Eligible Users]"], "sort": { "field": "Retention Weeks[Age]", "direction": "asc" }, "dataLabels": true, "x": 32, "y": 234, "width": 538, "height": 454 },
+          { "type": "matrix", "title": "Active users, denominator and retention", "altText": "Active users divided by eligible users at each age. Completed weeks with nobody active give a zero rate.", "rows": ["Retention Weeks[Age]"], "values": ["Cohorts[Active Users]", "Cohorts[Eligible Users]", "Cohorts[Retention Rate]"], "x": 590, "y": 234, "width": 658, "height": 454 }
+        ]
+      }
+    ]
+  }
+}

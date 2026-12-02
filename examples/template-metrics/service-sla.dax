@@ -1,0 +1,12 @@
+// Run against the project built from this template's batchExample.
+EVALUATE
+ADDCOLUMNS(
+    UNION(
+        ROW("Metric", "Resolved tickets", "Actual", [Total Tickets], "Expected", 196),
+        ROW("Metric", "Outside SLA", "Actual", [Tickets Outside SLA], "Expected", 13),
+        ROW("Metric", "Weighted resolution", "Actual", [Average Resolution Hours], "Expected", 671.0 / 196),
+        ROW("Metric", "P1 SLA", "Actual", CALCULATE([SLA Attainment], 'Service'[Priority] = "P1"), "Expected", 36.0 / 44)
+    ),
+    "Pass", IF(ISBLANK([Expected]), ISBLANK([Actual]), NOT ISBLANK([Actual]) && ABS([Actual] - [Expected]) < 0.000001)
+)
+ORDER BY [Metric]

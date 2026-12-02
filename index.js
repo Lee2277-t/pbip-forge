@@ -2,6 +2,10 @@ import { buildProject } from './src/forge.mjs'
 import { HELP } from './src/help.mjs'
 import { validateProject } from './src/inspect.mjs'
 import { openInPowerBi } from './src/desktop.mjs'
+import { creationInput, templateCatalog, templateParameters } from './src/templates.mjs'
+import { buildRetention, retentionTool } from './src/retention.mjs'
+import { compareOutput, compareOutputTool, verifyOutput, verifyOutputTool } from './src/receipt.mjs'
+import { batchTool, runBatchTool } from './src/batch.mjs'
 
 export const name = 'pbip-forge'
 export const inject = ['tools']
@@ -33,6 +37,8 @@ const CREATE_PARAMETERS = {
       type: 'string',
       description: 'Absolute path to a JSON spec file. Either spec or specPath is required.',
     },
+    templateId: { type: 'string', description: 'Built-in template ID. Discover IDs with powerbi_templates.' },
+    sample: { type: 'boolean', description: 'Set true to explicitly use the demo rows from the selected template.' },
     outputDir: {
       type: 'string',
       description: 'Output directory (absolute recommended), or a path ending in .pbip. Defaults to the session working directory.',
@@ -60,6 +66,64 @@ const PATH_PARAMETERS = {
 
 export function apply(ctx) {
   ctx.tools.register({
+    name: compareOutputTool.name,
+    description: compareOutputTool.description,
+    parameters: compareOutputTool.inputSchema,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      return json(await compareOutput(args))
+    },
+  })
+  ctx.tools.register({
+    name: batchTool.name,
+    description: batchTool.description,
+    parameters: batchTool.inputSchema,
+    timeoutMs: 300_000,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      return json(await runBatchTool(args))
+    },
+  })
+  ctx.tools.register({
+    name: verifyOutputTool.name,
+    description: verifyOutputTool.description,
+    parameters: verifyOutputTool.inputSchema,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      try {
+        return json(await verifyOutput(args.outputDir))
+      } catch (error) {
+        return json({ ok: false, error: error.message })
+      }
+    },
+  })
+  ctx.tools.register({
+    name: retentionTool.name,
+    description: retentionTool.description,
+    parameters: retentionTool.inputSchema,
+    timeoutMs: 300_000,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      try {
+        return json(await buildRetention(args))
+      } catch (error) {
+        return json({ ok: false, error: error.message, details: error.details ?? [] })
+      }
+    },
+  })
+  ctx.tools.register({
     name: 'powerbi_create',
     description:
       'Create a complete Power BI project (.pbip) directly on disk — TMDL semantic model, ' +
@@ -75,12 +139,12 @@ export function apply(ctx) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args, exec) {
-      if (!args.spec && !args.specPath) {
-        return json({ ok: false, error: 'Provide either "spec" or "specPath". Call powerbi_help for the spec reference.' })
+      if (!args.spec && !args.specPath && !args.templateId) {
+        return json({ ok: false, error: 'Provide "spec", "specPath", or a template ID with sample enabled.' })
       }
       try {
         const result = await buildProject(
-          { spec: args.spec, specPath: args.specPath },
+          await creationInput(args),
           {
             outputDir: args.outputDir ?? defaultOutputDir(ctx, exec),
             overwrite: args.overwrite === true,
@@ -126,11 +190,27 @@ export function apply(ctx) {
   })
 
   ctx.tools.register({
+    name: 'powerbi_templates',
+    description: 'List or inspect built-in report templates, including page names, required CSV fields, row grain, and runnable input examples.',
+    parameters: templateParameters,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      try {
+        return json(await templateCatalog(args.id))
+      } catch (error) {
+        return json({ ok: false, error: error.message })
+      }
+    },
+  })
+
+  ctx.tools.register({
     name: 'powerbi_validate',
     description:
-      'Validate an existing .pbip project: report structure, page/visual files, and TMDL parsing ' +
-      'when Power BI Desktop is installed. Use after manual edits or to diagnose a project that ' +
-      'does not open correctly.',
+      'Validate report files, TMDL, and visual field bindings when a TMDL serializer is available. ' +
+      'Use after manual edits or to diagnose a project that does not open correctly.',
     parameters: PATH_PARAMETERS,
     output: {
       schema: { type: 'string' },

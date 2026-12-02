@@ -1,0 +1,379 @@
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { lstat, readFile, readdir } from 'node:fs/promises'
+import path from 'node:path'
+import { buildMeasureGraph, indirectMeasureUses } from './dax-dependencies.mjs'
+import { compareKeyedRows, normalizeRowKeys } from './keyed-rows.mjs'
+import { renderReviewMarkdown } from './review-markdown.mjs'
+import { compareMeasures, compareReportProperties, measureUses, readMeasureTable, readTmdlTableName, recordVisualUses } from './review.mjs'
+import { compareInlineRows, inlineTable } from './row-diff.mjs'
+import { ForgeError, isObject, writeJson } from './util.mjs'
+
+export const RECEIPT_FILE = 'build-receipt.json'
+const SCHEMA = 'pbip-forge.build-receipt.v1'
+
+async function inventory(root) {
+  const files = new Map()
+  async function walk(directory, relative) {
+    const entries = await readdir(directory, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!relative && entry.name === RECEIPT_FILE) continue
+      const name = relative ? `${relative}/${entry.name}` : entry.name
+      const absolute = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        await walk(absolute, name)
+      } else if (entry.isFile()) {
+        const hash = createHash('sha256')
+        for await (const chunk of createReadStream(absolute)) hash.update(chunk)
+        files.set(name, hash.digest('hex'))
+      } else {
+        throw new ForgeError(`Output contains a link or unsupported file: ${name}`)
+      }
+    }
+  }
+  await walk(root, '')
+  return [...files.keys()].sort().map(name => ({ path: name, sha256: files.get(name) }))
+}
+
+export async function writeBuildReceipt(directory, workflow, inputs) {
+  const orderedInputs = [...inputs].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  const receipt = { schema: SCHEMA, workflow, inputs: orderedInputs, files: await inventory(directory) }
+  await writeJson(path.join(directory, RECEIPT_FILE), receipt)
+}
+
+async function inspectOutput(outputDir) {
+  if (typeof outputDir !== 'string' || !outputDir.trim()) throw new ForgeError('Provide a generated output directory')
+  const directory = path.resolve(outputDir)
+  const receiptPath = path.join(directory, RECEIPT_FILE)
+  const info = await lstat(receiptPath).catch(error => {
+    if (error.code === 'ENOENT') throw new ForgeError(`Build receipt missing: ${receiptPath}`)
+    throw error
+  })
+  if (!info.isFile()) throw new ForgeError('Build receipt must be a regular file')
+  let receipt, receiptBytes
+  try {
+    receiptBytes = await readFile(receiptPath)
+    receipt = JSON.parse(receiptBytes.toString('utf8'))
+  } catch {
+    throw new ForgeError('Could not read build receipt as JSON')
+  }
+  if (receipt?.schema !== SCHEMA || !['batch', 'retention'].includes(receipt.workflow)
+    || !Array.isArray(receipt.inputs) || receipt.inputs.length === 0
+    || receipt.inputs.some(input => typeof input?.id !== 'string' || !/^[a-f0-9]{64}$/.test(input?.sha256 ?? ''))
+    || !Array.isArray(receipt.files) || receipt.files.length === 0) {
+    throw new ForgeError('Invalid or unsupported build receipt')
+  }
+  const inputs = new Map(receipt.inputs.map(({ id, sha256 }) => [id, sha256]))
+  if (inputs.size !== receipt.inputs.length) throw new ForgeError('Build receipt contains duplicate input IDs')
+
+  const expected = new Map()
+  for (const entry of receipt.files) {
+    const name = entry?.path
+    if (typeof name !== 'string' || name.includes('\\') || path.win32.isAbsolute(name)
+      || name.split('/').some(part => !part || part === '.' || part === '..')
+      || name === RECEIPT_FILE || expected.has(name)
+      || typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256)) {
+      throw new ForgeError('Build receipt contains an invalid or duplicate file entry')
+    }
+    expected.set(name, entry.sha256)
+  }
+  const actual = new Map((await inventory(directory)).map(entry => [entry.path, entry.sha256]))
+  const issues = digestChanges(expected, actual).map(({ key, code, before, after }) => code === 'modified'
+    ? { code, path: key, expectedSha256: before, actualSha256: after }
+    : { code: code === 'removed' ? 'missing' : code, path: key })
+  const result = {
+    ok: issues.length === 0, outputDir: directory, receipt: receiptPath, workflow: receipt.workflow,
+    expectedFiles: expected.size, actualFiles: actual.size, issues,
+  }
+  return { result, inputs, files: actual, receiptSha256: createHash('sha256').update(receiptBytes).digest('hex') }
+}
+
+function digestChanges(baseline, candidate) {
+  const changes = []
+  for (const key of [...new Set([...baseline.keys(), ...candidate.keys()])].sort()) {
+    const before = baseline.get(key)
+    const after = candidate.get(key)
+    if (before !== after) changes.push({ key, code: before === undefined ? 'added' : after === undefined ? 'removed' : 'modified', before, after })
+  }
+  return changes
+}
+
+export async function verifyOutput(outputDir) {
+  return (await inspectOutput(outputDir)).result
+}
+
+async function verifiedText(dir, file, expected) {
+  const bytes = await readFile(path.join(dir, file))
+  if (createHash('sha256').update(bytes).digest('hex') !== expected) {
+    throw new ForgeError(`File changed during comparison: ${file}. Run the comparison again.`)
+  }
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+}
+
+async function keyedTableFiles(output, keys) {
+  const entries = new Map()
+  for (const [file, hash] of output.files) {
+    const match = /^(.*\.SemanticModel)\/definition\/tables\/[^/]+\.tmdl$/.exec(file)
+    if (!match) continue
+    const table = readTmdlTableName(await verifiedText(output.result.outputDir, file, hash))
+    if (!keys.has(table)) continue
+    const id = JSON.stringify([match[1], table])
+    if (entries.has(id)) throw new ForgeError(`Duplicate model table "${table}" in ${match[1]}`)
+    entries.set(id, { table, file, hash, dir: output.result.outputDir })
+  }
+  return entries
+}
+
+async function compareKeyedTables(baseline, candidate, keys) {
+  const [oldTables, newTables] = await Promise.all([keyedTableFiles(baseline, keys), keyedTableFiles(candidate, keys)])
+  const results = []
+  const matched = new Set()
+  const readTable = async (entry) => entry ? inlineTable(await verifiedText(entry.dir, entry.file, entry.hash)) : null
+  for (const id of [...new Set([...oldTables.keys(), ...newTables.keys()])].sort()) {
+    const before = oldTables.get(id)
+    const after = newTables.get(id)
+    const table = (after ?? before).table
+    matched.add(table)
+    const config = keys.get(table)
+    const oldRows = await readTable(before)
+    const newRows = before && before.hash === after?.hash ? oldRows : await readTable(after)
+    results.push({ table, columns: config.columns, baselinePath: before?.file, candidatePath: after?.file,
+      ...compareKeyedRows(oldRows, newRows, config) })
+  }
+  for (const [table, { columns }] of keys) {
+    if (!matched.has(table)) results.push({ table, columns, status: 'unavailable', reason: 'table-not-found' })
+  }
+  return results
+}
+
+function requirePercent(name, value) {
+  if (value !== undefined && (!Number.isFinite(value) || value < 0 || value > 100)) {
+    throw new ForgeError(`${name} must be a number between 0 and 100`)
+  }
+}
+
+function visualUseLookup(output) {
+  const cache = new Map()
+  return async (reportFolder) => {
+    if (cache.has(reportFolder)) return cache.get(reportFolder)
+    const index = new Map()
+    const pages = new Map()
+    const prefix = `${reportFolder}/definition/pages/`
+    for (const [file, hash] of output.files) {
+      if (!file.startsWith(prefix) || !file.endsWith('/visual.json')) continue
+      const text = await verifiedText(output.result.outputDir, file, hash)
+      let document
+      try { document = JSON.parse(text) } catch { continue }
+      if (!document || typeof document !== 'object') continue
+      const pagePath = `${prefix}${file.slice(prefix.length).split('/')[0]}/page.json`
+      if (!pages.has(pagePath)) {
+        const pageHash = output.files.get(pagePath)
+        const pageText = pageHash && await verifiedText(output.result.outputDir, pagePath, pageHash)
+        let page
+        try { page = pageText ? JSON.parse(pageText)?.displayName : undefined } catch { page = undefined }
+        pages.set(pagePath, page)
+      }
+      recordVisualUses(index, document, file, pages.get(pagePath))
+    }
+    cache.set(reportFolder, index)
+    return index
+  }
+}
+
+function modelGraphLookup(output) {
+  const cache = new Map()
+  return async (modelFolder) => {
+    if (cache.has(modelFolder)) return cache.get(modelFolder)
+    const models = []
+    const prefix = `${modelFolder}/definition/tables/`
+    for (const [file, hash] of output.files) {
+      if (!file.startsWith(prefix) || !file.endsWith('.tmdl')) continue
+      models.push(readMeasureTable(await verifiedText(output.result.outputDir, file, hash)))
+    }
+    const graph = buildMeasureGraph(models)
+    cache.set(modelFolder, graph)
+    return graph
+  }
+}
+
+async function classifyFile(file, baselineDir, candidateDir, workflow, [oldLookup, newLookup]) {
+  const { key, code, before, after } = file
+  const parts = key.split('/')
+  const readPair = () => Promise.all([verifiedText(baselineDir, key, before), verifiedText(candidateDir, key, after)])
+  if (parts.some(part => part.endsWith('.Report'))) {
+    if (code === 'modified' && (key.endsWith('.json') || ['.platform', 'definition.pbir'].includes(parts.at(-1)))) {
+      return { area: 'report', ...compareReportProperties(...await readPair()) }
+    }
+    return { area: 'report' }
+  }
+  const modelIndex = parts.findIndex(part => part.endsWith('.SemanticModel'))
+  if (modelIndex !== -1) {
+    if (parts.at(-2) === 'tables' && key.endsWith('.tmdl')) {
+      const [oldText, newText] = await Promise.all([
+        before && verifiedText(baselineDir, key, before), after && verifiedText(candidateDir, key, after),
+      ])
+      const oldTable = oldText && inlineTable(oldText)
+      const newTable = newText && inlineTable(newText)
+      const rowChanges = compareInlineRows(oldTable, newTable, code)
+      if (code !== 'modified') return { area: 'model', rowChanges }
+      if (oldTable && newTable && oldTable.definition === newTable.definition) {
+        return { area: 'embedded-data', beforeRows: rowChanges.beforeRows, afterRows: rowChanges.afterRows, rowChanges }
+      }
+      const { table, changedMeasures, expressionChanges, ...details } = compareMeasures(oldText, newText)
+      if (!changedMeasures?.length) return { area: 'model', rowChanges, ...details }
+      const model = parts.slice(0, modelIndex + 1).join('/')
+      const report = model.replace(/\.SemanticModel$/, '.Report')
+      const [baseline, candidate] = await Promise.all([oldLookup.visuals(report), newLookup.visuals(report)])
+      const shown = changedMeasures.slice(0, 30)
+      const graphs = shown.some(name => expressionChanges.has(name))
+        ? await Promise.all([oldLookup.graph(model), newLookup.graph(model)]) : undefined
+      const affectedVisuals = shown.map(name => {
+        const result = { table, name, baseline: measureUses(baseline, table, name), candidate: measureUses(candidate, table, name) }
+        if (graphs && expressionChanges.has(name)) {
+          result.indirect = {
+            baseline: indirectMeasureUses(graphs[0], baseline, table, name),
+            candidate: indirectMeasureUses(graphs[1], candidate, table, name),
+          }
+        }
+        return result
+      })
+      return { area: 'model', rowChanges, ...details, affectedVisuals,
+        ...(changedMeasures.length > affectedVisuals.length ? { affectedVisualsTruncated: true } : {}) }
+    }
+    return { area: 'model' }
+  }
+  if (key.endsWith('.pbip')) return { area: 'project' }
+  if (workflow === 'retention') {
+    if (key === 'cohorts.csv') return { area: 'source-data' }
+    if (key === `reports/${RECEIPT_FILE}`) return { area: 'nested-receipt' }
+  }
+  return { area: 'other' }
+}
+
+async function compareDeliveries(args) {
+  try {
+    const { baselineDir, candidateDir, expectDataOnly = false, maxRemovedRowPercent, rowKeys, maxRemovedKeyPercent } = args ?? {}
+    if (typeof expectDataOnly !== 'boolean') throw new ForgeError('expectDataOnly must be a boolean')
+    requirePercent('maxRemovedRowPercent', maxRemovedRowPercent)
+    requirePercent('maxRemovedKeyPercent', maxRemovedKeyPercent)
+    const keys = normalizeRowKeys(rowKeys)
+    if (maxRemovedKeyPercent !== undefined && !keys.size) throw new ForgeError('maxRemovedKeyPercent requires rowKeys')
+    const outcomes = await Promise.allSettled([inspectOutput(baselineDir), inspectOutput(candidateDir)])
+    const [baseline, candidate] = outcomes.map(outcome => outcome.status === 'fulfilled'
+      ? outcome.value.result : { ok: false, error: outcome.reason.message })
+    const evidence = { baselineReceiptSha256: outcomes[0].value?.receiptSha256,
+      candidateReceiptSha256: outcomes[1].value?.receiptSha256 }
+    if (!baseline.ok || !candidate.ok) {
+      return { ok: false, error: 'Both deliveries must pass receipt verification', baseline, candidate, evidence }
+    }
+    if (baseline.workflow !== candidate.workflow) {
+      return { ok: false, error: 'Compare outputs from the same workflow', baseline, candidate, evidence }
+    }
+    const [oldOutput, newOutput] = outcomes.map(outcome => outcome.value)
+    const inputs = digestChanges(oldOutput.inputs, newOutput.inputs)
+      .map(({ key, ...change }) => ({ ...change, id: key }))
+    const files = []
+    const lookups = [oldOutput, newOutput].map(output => ({
+      visuals: visualUseLookup(output), graph: modelGraphLookup(output),
+    }))
+    for (const change of digestChanges(oldOutput.files, newOutput.files)) {
+      const { key, ...detail } = change
+      const classification = await classifyFile(change, baseline.outputDir, candidate.outputDir, baseline.workflow, lookups)
+      files.push({ ...detail, path: key, ...classification })
+    }
+    const dataOnly = inputs.every(input => input.code === 'modified')
+      && files.every(file => file.code === 'modified' && ['embedded-data', 'source-data', 'nested-receipt'].includes(file.area))
+      && (inputs.length > 0 || files.some(file => file.area === 'embedded-data' || file.area === 'source-data'))
+    const scope = inputs.length + files.length === 0 ? 'identical' : dataOnly ? 'data-only' : 'review-required'
+    const keyedTables = keys.size ? await compareKeyedTables(oldOutput, newOutput, keys) : undefined
+    const keyPolicy = maxRemovedKeyPercent === undefined ? undefined : { maxRemovedKeyPercent, violations: [] }
+    if (keyPolicy) {
+      for (const entry of keyedTables) {
+        const location = { table: entry.table, path: entry.candidatePath ?? entry.baselinePath }
+        if (entry.status === 'unavailable') {
+          keyPolicy.violations.push({ ...location, code: 'key-comparison-unavailable', reason: entry.reason })
+        } else if (entry.removedPercent > maxRemovedKeyPercent) {
+          keyPolicy.violations.push({ ...location, code: 'removed-key-limit', removedPercent: entry.removedPercent })
+        }
+      }
+    }
+    const rowPolicy = maxRemovedRowPercent === undefined ? undefined : { maxRemovedRowPercent, violations: [] }
+    if (rowPolicy) {
+      for (const { path, code, rowChanges } of files) {
+        if (!rowChanges || code === 'added') continue
+        if (rowChanges.status === 'unavailable') {
+          rowPolicy.violations.push({ path, code: 'row-comparison-unavailable', reason: rowChanges.reason })
+        } else if (rowChanges.removedPercent > maxRemovedRowPercent) {
+          rowPolicy.violations.push({ path, code: 'removed-row-limit', removedPercent: rowChanges.removedPercent })
+        }
+      }
+    }
+    const numericIssues = (keyedTables ?? []).flatMap(entry => (entry.numericTotals ?? []).flatMap(total => (
+      total.issue ? [{ table: entry.table, path: entry.candidatePath ?? entry.baselinePath, column: total.column, code: total.issue }] : []
+    )))
+    let error
+    if (keyedTables?.some(entry => entry.status === 'unavailable')) error = 'At least one configured business key could not be compared'
+    else if (keyPolicy?.violations.length) error = 'A configured table exceeded the key removal limit'
+    else if (rowPolicy?.violations.length) error = 'An existing table exceeded the row removal limit or could not be compared'
+    else if (numericIssues.length) error = 'At least one numeric total could not be checked or exceeded its delta limit'
+    else if (expectDataOnly && scope === 'review-required') error = 'The comparison found changes that require review'
+    const ok = error === undefined
+    return { ok, scope, workflow: baseline.workflow, baseline, candidate, evidence, inputs, files,
+      ...(keyedTables ? { keyedTables } : {}), ...(rowPolicy ? { rowPolicy } : {}),
+      ...(keyPolicy ? { keyPolicy } : {}), ...(numericIssues.length ? { numericIssues } : {}), ...(ok ? {} : { error }) }
+  } catch (error) {
+    return { ok: false, error: error.message }
+  }
+}
+
+export async function compareOutput(args) {
+  if (!isObject(args)) return { ok: false, error: 'Provide a comparison request object' }
+  const unknown = Object.keys(args).find(key => !Object.hasOwn(compareOutputTool.inputSchema.properties, key))
+  if (unknown !== undefined) return { ok: false, error: `Unknown comparison option: ${unknown}` }
+  const { includeReviewMarkdown = false, expectDataOnly } = args ?? {}
+  if (typeof includeReviewMarkdown !== 'boolean') return { ok: false, error: 'includeReviewMarkdown must be a boolean' }
+  const result = await compareDeliveries(args)
+  return includeReviewMarkdown ? { ...result, reviewMarkdown: renderReviewMarkdown(result, { expectDataOnly: expectDataOnly === true }) } : result
+}
+
+export const verifyOutputTool = {
+  name: 'powerbi_verify_output',
+  description: 'Check a PBIP Forge batch or event-retention output against its build receipt. Reports added, missing and modified files without writing or launching Power BI.',
+  inputSchema: {
+    type: 'object',
+    properties: { outputDir: { type: 'string', description: 'Directory containing build-receipt.json and the generated project files.' } },
+    required: ['outputDir'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+}
+
+export const compareOutputTool = {
+  name: 'powerbi_compare_output',
+  description: 'Verify two PBIP Forge deliveries and compare rows, business keys, numeric totals, measure dependencies and report properties. Can enforce configured limits and include a Markdown review.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      baselineDir: { type: 'string', description: 'Earlier delivery directory containing build-receipt.json.' },
+      candidateDir: { type: 'string', description: 'New delivery directory containing build-receipt.json.' },
+      expectDataOnly: { type: 'boolean', description: 'Fail if the comparison finds changes that require review.' },
+      includeReviewMarkdown: { type: 'boolean', description: 'Include a portable, human-readable review as reviewMarkdown.' },
+      maxRemovedRowPercent: { type: 'number', minimum: 0, maximum: 100,
+        description: 'Maximum percentage of baseline rows that may disappear from each changed existing table. Modified row values count as one removal and one addition. Fails if rows cannot be compared.' },
+      rowKeys: { type: 'array', minItems: 1, description: 'Business key columns for named embedded tables. Names are exact.',
+        items: { type: 'object', properties: { table: { type: 'string' },
+          columns: { type: 'array', items: { type: 'string' }, minItems: 1, uniqueItems: true },
+          numericTotals: { type: 'array', minItems: 1, items: { type: 'object', properties: {
+            column: { type: 'string', description: 'Exact embedded numeric column name.' },
+            maxAbsoluteDelta: { anyOf: [{ type: 'number', minimum: 0 }, { type: 'string' }],
+              description: 'Optional inclusive limit on absolute total change, as a nonnegative number or plain decimal string.' },
+          }, required: ['column'], additionalProperties: false } } },
+        required: ['table', 'columns'], additionalProperties: false } },
+      maxRemovedKeyPercent: { type: 'number', minimum: 0, maximum: 100,
+        description: 'Maximum percentage of missing baseline business keys per configured table. Requires rowKeys.' },
+    },
+    required: ['baselineDir', 'candidateDir'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+}

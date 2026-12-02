@@ -1,0 +1,106 @@
+{
+  "description": "Prioritize increases in errors using each system's own baseline and the current request volume.",
+  "table": "Traffic",
+  "input": {
+    "rowGrain": "One observation period, site, system and comparison window.",
+    "notes": "Use stable system IDs and nonoverlapping Baseline and Current windows. Baseline comparisons require traffic in both windows.",
+    "csvExample": "examples/template-inputs/error-triage.csv",
+    "batchExample": "examples/template-inputs/error-triage.json"
+  },
+  "spec": {
+    "name": "System Error Triage",
+    "theme": {
+      "name": "System Error Triage",
+      "dataColors": ["#63448E", "#956119", "#297069", "#973E57"],
+      "background": "#F5F2F8",
+      "foreground": "#28213A",
+      "tableAccent": "#593682",
+      "visualStyles": {
+        "page": { "*": { "background": [{ "color": { "solid": { "color": "#F5F2F8" } }, "transparency": 0 }] } },
+        "*": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#FFFFFF" } }, "transparency": 0 }], "title": [{ "fontFamily": "Segoe UI", "fontSize": 13, "fontColor": { "solid": { "color": "#28213A" } }, "bold": true, "heading": "Heading2" }] } },
+        "textbox": { "*": { "background": [{ "show": false }] } },
+        "cardVisual": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#EDE5F7" } }, "transparency": 0 }], "value": [{ "fontFamily": "Segoe UI", "fontSize": 30, "fontColor": { "solid": { "color": "#593682" } }, "bold": true }], "label": [{ "show": false }], "layout": [{ "backgroundShow": false }] } },
+        "lineChart": { "*": { "lineStyles": [{ "showMarker": true }] } }
+      }
+    },
+    "model": {
+      "tables": [{
+        "name": "Traffic",
+        "columns": [
+          { "name": "Period", "type": "date", "description": "Start date of the observation bucket. Use the same time grain and comparison windows for all systems." },
+          { "name": "Site", "type": "string", "description": "Operational site or environment." },
+          { "name": "System", "type": "string", "description": "Stable identifier of a system, unique across sites. Use separate IDs for deployments with separate baselines." },
+          { "name": "Window", "type": "string", "description": "Baseline or Current. Use comparable periods with no overlap." },
+          { "name": "Requests", "type": "int64", "description": "Nonnegative count of observed requests in the bucket." },
+          { "name": "FailedRequests", "type": "int64", "description": "Requests that failed. Count each request once and use a value between zero and Requests." }
+        ],
+        "rows": [
+          ["2026-09-07", "East", "Checkout", "Baseline", 72000, 277], ["2026-09-07", "East", "Media", "Baseline", 1500, 5],
+          ["2026-09-07", "East", "Notifications", "Baseline", 20400, 104], ["2026-09-07", "West", "Identity", "Baseline", 30500, 168],
+          ["2026-09-07", "West", "Search", "Baseline", 16500, 153],
+          ["2026-09-14", "East", "Checkout", "Baseline", 74700, 303], ["2026-09-14", "East", "Media", "Baseline", 1750, 5],
+          ["2026-09-14", "East", "Notifications", "Baseline", 21500, 110], ["2026-09-14", "West", "Identity", "Baseline", 31900, 172],
+          ["2026-09-14", "West", "Search", "Baseline", 17000, 149],
+          ["2026-09-21", "East", "Checkout", "Baseline", 71000, 306], ["2026-09-21", "East", "Media", "Baseline", 1700, 6],
+          ["2026-09-21", "East", "Notifications", "Baseline", 22800, 122], ["2026-09-21", "West", "Identity", "Baseline", 31800, 198],
+          ["2026-09-21", "West", "Search", "Baseline", 16200, 152],
+          ["2026-09-28", "East", "Checkout", "Baseline", 73000, 286], ["2026-09-28", "East", "Media", "Baseline", 1620, 5],
+          ["2026-09-28", "East", "Notifications", "Baseline", 20900, 112], ["2026-09-28", "West", "Identity", "Baseline", 32100, 172],
+          ["2026-09-28", "West", "Search", "Baseline", 15800, 147],
+          ["2026-10-05", "East", "Checkout", "Current", 76600, 793], ["2026-10-05", "East", "Media", "Current", 1680, 60],
+          ["2026-10-05", "East", "Notifications", "Current", 20600, 108], ["2026-10-05", "West", "Identity", "Current", 33100, 260],
+          ["2026-10-05", "West", "Search", "Current", 16900, 101], ["2026-10-05", "West", "Exports", "Current", 310, 10],
+          ["2026-10-12", "East", "Checkout", "Current", 80100, 1374], ["2026-10-12", "East", "Media", "Current", 1770, 71],
+          ["2026-10-12", "East", "Notifications", "Current", 21800, 100], ["2026-10-12", "West", "Identity", "Current", 32400, 251],
+          ["2026-10-12", "West", "Search", "Current", 17400, 103], ["2026-10-12", "West", "Exports", "Current", 440, 9],
+          ["2026-10-19", "East", "Checkout", "Current", 78000, 1521], ["2026-10-19", "East", "Media", "Current", 1840, 68],
+          ["2026-10-19", "East", "Notifications", "Current", 22500, 122], ["2026-10-19", "West", "Identity", "Current", 33800, 279],
+          ["2026-10-19", "West", "Search", "Current", 17100, 88], ["2026-10-19", "West", "Exports", "Current", 460, 14],
+          ["2026-10-26", "East", "Checkout", "Current", 79800, 1241], ["2026-10-26", "East", "Media", "Current", 1920, 58],
+          ["2026-10-26", "East", "Notifications", "Current", 21100, 109], ["2026-10-26", "West", "Identity", "Current", 34500, 259],
+          ["2026-10-26", "West", "Search", "Current", 17300, 99], ["2026-10-26", "West", "Exports", "Current", 520, 16]
+        ],
+        "measures": [
+          { "name": "Requests Observed", "expression": "SUM('Traffic'[Requests])", "format": "#,##0" },
+          { "name": "Failures Observed", "expression": "SUM('Traffic'[FailedRequests])", "format": "#,##0" },
+          { "name": "Observed Error Rate", "expression": "DIVIDE([Failures Observed], [Requests Observed])", "format": "0.00%" },
+          { "name": "Baseline Error Rate", "expression": "CALCULATE([Observed Error Rate], REMOVEFILTERS('Traffic'[Period]), 'Traffic'[Window] = \"Baseline\")", "format": "0.00%" },
+          { "name": "Current Requests", "expression": "CALCULATE([Requests Observed], 'Traffic'[Window] = \"Current\")", "format": "#,##0" },
+          { "name": "Current Failures", "expression": "CALCULATE([Failures Observed], 'Traffic'[Window] = \"Current\")", "format": "#,##0" },
+          { "name": "Current Error Rate", "expression": "DIVIDE([Current Failures], [Current Requests])", "format": "0.00%" },
+          { "name": "Error Rate Change", "expression": "IF(OR(ISBLANK([Current Error Rate]), ISBLANK([Baseline Error Rate])), BLANK(), 100 * ([Current Error Rate] - [Baseline Error Rate]))", "format": "+0.00;-0.00;0.00" },
+          { "name": "Estimated Excess Failures", "expression": "SUMX(VALUES('Traffic'[System]), IF(ISBLANK([Error Rate Change]), BLANK(), MAX(0, ROUND([Current Failures] - [Baseline Error Rate] * [Current Requests], 0))))", "format": "#,##0" },
+          { "name": "Systems With Baseline", "expression": "COALESCE(COUNTROWS(FILTER(VALUES('Traffic'[System]), NOT(ISBLANK([Error Rate Change])))), 0)", "format": "#,##0" },
+          { "name": "Current Systems", "expression": "COALESCE(COUNTROWS(FILTER(VALUES('Traffic'[System]), [Current Requests] > 0)), 0)", "format": "#,##0" }
+        ]
+      }]
+    },
+    "pages": [
+      {
+        "title": "Which systems should we investigate first?", "displayName": "Prioritize", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Which systems should we investigate first?", "fontSize": 30, "color": "#28213A", "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Compare each system with its own baseline. Use excess failures to size the impact and rate change to see severity.", "fontSize": 12, "color": "#28213A", "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Site", "field": "Traffic[Site]", "slicerMode": "Dropdown", "altText": "Filter the impact and severity rankings to the selected sites.", "x": 32, "y": 122, "width": 222, "height": 104 },
+          { "type": "card", "title": "Estimated excess failures", "values": ["Traffic[Estimated Excess Failures]"], "altText": "Sum of positive excess failures for systems observed in both windows.", "x": 274, "y": 122, "width": 344, "height": 104 },
+          { "type": "card", "title": "Systems with both windows", "values": ["Traffic[Systems With Baseline]"], "altText": "Number of systems with positive request volume in both comparison windows.", "x": 638, "y": 122, "width": 304, "height": 104 },
+          { "type": "card", "title": "Systems with current traffic", "values": ["Traffic[Current Systems]"], "altText": "Number of systems with positive current request volume, including those without baseline traffic.", "x": 962, "y": 122, "width": 286, "height": 104 },
+          { "type": "bar", "title": "Impact · estimated excess failures", "category": "Traffic[System]", "values": ["Traffic[Estimated Excess Failures]"], "sort": "desc", "dataLabels": true, "altText": "Systems ranked by positive failures above their own baseline expectation at current volume.", "x": 32, "y": 246, "width": 660, "height": 388 },
+          { "type": "bar", "title": "Severity · error rate change (pp)", "category": "Traffic[System]", "values": ["Traffic[Error Rate Change]"], "sort": "desc", "dataLabels": true, "altText": "Comparison in percentage points. Positive values show deterioration and negative values show improvement.", "x": 712, "y": 246, "width": 536, "height": 388 },
+          { "type": "textbox", "text": "Rankings require traffic in both windows. Excess failures estimate the difference from the baseline rate at current volume.", "fontSize": 12, "color": "#28213A", "x": 32, "y": 648, "width": 1216, "height": 42 }
+        ]
+      },
+      {
+        "title": "When did the error rate change?", "displayName": "Inspect system", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "When did the error rate change?", "fontSize": 30, "color": "#28213A", "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Select a system. Compare its observed rate with the baseline, then read the traffic volume behind each period.", "fontSize": 12, "color": "#28213A", "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Site", "field": "Traffic[Site]", "slicerMode": "Dropdown", "altText": "Filter the trend and period counts to the selected sites.", "x": 32, "y": 122, "width": 225, "height": 82 },
+          { "type": "slicer", "title": "System", "field": "Traffic[System]", "slicerMode": "Dropdown", "altText": "Select a system to inspect. With All selected, the chart shows a pooled rate.", "x": 277, "y": 122, "width": 258, "height": 82 },
+          { "type": "line", "title": "Observed rate vs baseline", "category": "Traffic[Period]", "values": ["Traffic[Observed Error Rate]", "Traffic[Baseline Error Rate]"], "sort": { "field": "Traffic[Period]", "direction": "asc" }, "legend": true, "altText": "Observed rate by period alongside the baseline rate for the selection. The baseline is blank when no baseline requests exist.", "x": 32, "y": 224, "width": 1216, "height": 236 },
+          { "type": "matrix", "title": "Request volume and failures by period", "rows": ["Traffic[Period]"], "values": ["Traffic[Requests Observed]", "Traffic[Failures Observed]", "Traffic[Observed Error Rate]"], "altText": "Period totals and the ratio of failed requests to observed requests.", "x": 32, "y": 480, "width": 1216, "height": 208 }
+        ]
+      }
+    ]
+  }
+}

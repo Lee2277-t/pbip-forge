@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { ForgeError, isBlank, isObject, pad } from './util.mjs'
 
 const execFileAsync = promisify(execFile)
+export const INLINE_ROW_LIMIT = 200_000
 
 const TYPE_ALIASES = new Map([
   ['string', 'string'], ['text', 'string'], ['varchar', 'string'], ['char', 'string'],
@@ -136,16 +137,24 @@ export function dateToIso(parts) {
   return `${date}T${pad(parts.h)}:${pad(parts.mi)}:${pad(parts.s)}`
 }
 
-export function parseDelimited(text, delimiter) {
+export function parseDelimited(text, delimiter, { strict = false } = {}) {
   const input = String(text).replace(/^\uFEFF/, '')
   const sep = delimiter || detectDelimiter(input)
   const rows = []
   let row = []
   let field = ''
   let quoted = false
+  let closedQuote = false
+  let line = 1
+  let rowLine = 1
+  const lineNumbers = []
+  const invalid = (message, at = line) => {
+    throw new ForgeError(message, [{ code: 'csv-syntax', line: at, message }])
+  }
 
   for (let i = 0; i < input.length; i++) {
     const ch = input[i]
+    const newline = ch === '\n' || (strict && ch === '\r' && input[i + 1] !== '\n')
     if (quoted) {
       if (ch === '"') {
         if (input[i + 1] === '"') {
@@ -153,43 +162,74 @@ export function parseDelimited(text, delimiter) {
           i++
         } else {
           quoted = false
+          closedQuote = true
         }
       } else {
         field += ch
       }
+      if (newline) line++
       continue
     }
     if (ch === '"') {
+      if (strict && (closedQuote || field.length > 0)) invalid('Unexpected quote in an unquoted CSV field')
       quoted = true
     } else if (ch === sep) {
       row.push(field)
       field = ''
-    } else if (ch === '\n') {
+      closedQuote = false
+    } else if (newline) {
       row.push(field)
       rows.push(row)
+      if (strict) lineNumbers.push(rowLine)
       row = []
       field = ''
+      closedQuote = false
+      rowLine = ++line
     } else if (ch === '\r') {
       // handled by the following newline
     } else {
+      if (strict && closedQuote) invalid('Expected a delimiter or line break after a quoted CSV field')
       field += ch
     }
   }
-  if (field.length > 0 || row.length > 0) {
+  if (strict && quoted) invalid('Unclosed quoted CSV field', rowLine)
+  if (field.length > 0 || row.length > 0 || (strict && closedQuote)) {
     row.push(field)
     rows.push(row)
+    if (strict) lineNumbers.push(rowLine)
+  }
+  if (strict) {
+    while (rows.at(-1)?.length === 1 && rows.at(-1)[0] === '') {
+      rows.pop()
+      lineNumbers.pop()
+    }
+    return { rows, delimiter: sep, lineNumbers }
   }
   if (rows.length > 0 && rows.at(-1).every((cell) => cell === '')) rows.pop()
   return { rows, delimiter: sep }
 }
 
 export function detectDelimiter(text) {
-  const lines = String(text).split(/\r?\n/).filter((line) => line.trim() !== '').slice(0, 8)
+  const input = String(text)
+  const records = []
+  let quoted = false
+  let start = 0
+  for (let i = 0; i < input.length && records.length < 8; i++) {
+    const character = input[i]
+    if (character === '"') quoted = !quoted
+    if (!quoted && (character === '\r' || character === '\n')) {
+      const record = input.slice(start, i)
+      if (record.trim()) records.push(record)
+      if (character === '\r' && input[i + 1] === '\n') i++
+      start = i + 1
+    }
+  }
+  if (records.length < 8 && input.slice(start).trim()) records.push(input.slice(start))
   const candidates = [',', ';', '\t', '|']
   let best = ','
   let bestScore = -1
   for (const candidate of candidates) {
-    const counts = lines.map((line) => countOutsideQuotes(line, candidate))
+    const counts = records.map((record) => countOutsideQuotes(record, candidate))
     if (counts.length === 0) continue
     const average = counts.reduce((sum, n) => sum + n, 0) / counts.length
     const variance = counts.reduce((sum, n) => sum + (n - average) ** 2, 0) / counts.length
@@ -370,6 +410,37 @@ function coerceValue(value, column, stats) {
   return value
 }
 
+function dateMType(column) {
+  const dateOnly = column.dateOnly ?? column.dateonly
+  return dateOnly === false ? 'datetime' : (column.mType ?? (String(column.format ?? '').match(/time/i) ? 'datetime' : 'date'))
+}
+
+export function batchCellIssue(value, column) {
+  const text = value.trim()
+  if (!text) return undefined
+  const { type } = column
+  if (type === 'int64') {
+    if (!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text) || !Number.isSafeInteger(Number(text.replaceAll(',', '')))) {
+      return 'Expected a whole number within the exact integer range'
+    }
+    return undefined
+  }
+  if ((type === 'double' || type === 'decimal')
+    && !/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) {
+    return 'Expected a decimal number with valid thousands separators'
+  }
+  if (type === 'dateTime') {
+    const complete = /^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}[-/]\d{1,2}[-/]\d{4})$/.test(text)
+    const parsed = complete && parseDateValue(text)
+    if (!parsed) return 'Expected a valid date or local date and time'
+    if (dateMType(column) === 'date' && !parsed.dateOnly) return 'A date-only column cannot keep a time of day'
+    return undefined
+  }
+  const stats = { invalid: 0 }
+  coerceValue(value, column, stats)
+  if (stats.invalid) return `Expected a valid ${type} value`
+}
+
 export async function loadTableData(table, warnings) {
   let matrix
   let sourceLabel
@@ -415,8 +486,7 @@ export async function loadTableData(table, warnings) {
     normalized.sourceName = String(name)
     normalized.type = normalizeDataType(normalized.type ?? normalized.dataType)
     if (normalized.type === 'dateTime') {
-      const dateOnly = normalized.dateOnly ?? normalized.dateonly
-      normalized.mType = dateOnly === false ? 'datetime' : (normalized.mType ?? (String(normalized.format ?? '').match(/time/i) ? 'datetime' : 'date'))
+      normalized.mType = dateMType(normalized)
     }
     if (normalized.type === 'decimal') normalized.mType = normalized.mType ?? 'number'
     return normalized
@@ -439,9 +509,8 @@ export async function loadTableData(table, warnings) {
     warnings.push(`Table "${table.name}": ${stats.invalid} value(s) could not be converted to the declared type and were replaced with null`)
   }
 
-  const rowLimit = 200_000
-  if (normalizedRows.length > rowLimit) {
-    throw new ForgeError(`Table "${table.name}" has ${normalizedRows.length} rows; the inline limit is ${rowLimit}. Use an expression source instead.`)
+  if (normalizedRows.length > INLINE_ROW_LIMIT) {
+    throw new ForgeError(`Table "${table.name}" has ${normalizedRows.length} rows; the inline limit is ${INLINE_ROW_LIMIT}. Use an expression source instead.`)
   }
   if (normalizedRows.length > 20_000) {
     warnings.push(`Table "${table.name}" has ${normalizedRows.length} inline rows; the .pbip file will be large. Consider a CSV or a native M expression.`)

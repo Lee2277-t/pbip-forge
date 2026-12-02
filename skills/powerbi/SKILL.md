@@ -1,6 +1,6 @@
 ---
 name: powerbi
-description: Create complete Power BI projects (.pbip) directly — TMDL semantic model, DAX measures, relationships, RLS, PBIR pages and native visuals — without Power BI Desktop UI automation. Use for any request to build, generate, or modify a Power BI report/dashboard/model.
+description: Build or modify Power BI projects (.pbip), including TMDL models and PBIR reports. Use for custom Power BI reports, dashboards, and models, or to generate multiple reports from a shared template and CSV files without automating Power BI Desktop.
 ---
 
 # Power BI authoring
@@ -13,6 +13,23 @@ validation are fully headless and never open a Power BI window.
 - Tool available: `powerbi_create` (call `powerbi_help` first).
 - CLI: `node "<PBIP_FORGE_DIR>/bin/pbip-forge.mjs" build <spec.json> --output <dir> --json`.
 - MCP: `powerbi_create` from `node "<PBIP_FORGE_DIR>/mcp/server.mjs"`.
+
+For template-based work, use `powerbi_templates` to check the required columns and
+row grain. For supplied CSVs, use `powerbi_batch` with `dryRun: true`, then generate
+into a new directory and check the delivery with `powerbi_verify_output`. See
+[batch manifest and tool arguments](../../docs/SPEC.md#agent-直接调用) for the
+inline manifest, custom template file, and CLI forms.
+For exports with alternate headers or extra columns, pass a `columnMap` on each
+variant after checking its reported headers and the source fields' meaning.
+For raw retention events, pass `columnMap` directly to `powerbi_retention` and
+confirm the date window and source fields with a dry run.
+For recurring deliveries, use `powerbi_compare_output` to compare the verified
+baseline and new output. Set `expectDataOnly: true` when only the data should change.
+To protect existing identities while allowing values to be corrected, pass `rowKeys`
+and `maxRemovedKeyPercent: 0`. Built-in template metadata gives `input.keyColumns`.
+Add `numericTotals` to a `rowKeys` entry to verify embedded-column totals and optional
+`maxAbsoluteDelta` limits. Use a plain decimal string for an exact threshold.
+For a shareable review, use `includeReviewMarkdown: true` or CLI `--markdown`.
 
 ## Process
 

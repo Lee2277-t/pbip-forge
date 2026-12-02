@@ -1,0 +1,12 @@
+// Run against the project built from this template's batchExample.
+EVALUATE
+ADDCOLUMNS(
+    UNION(
+        ROW("Metric", "Revenue", "Actual", [Total Revenue], "Expected", 437800),
+        ROW("Metric", "Orders", "Actual", [Total Orders], "Expected", 902),
+        ROW("Metric", "Attainment", "Actual", [Target Attainment], "Expected", 437800.0 / 430000),
+        ROW("Metric", "Central gap", "Actual", CALCULATE([Revenue Gap], 'Sales'[Region] = "Central"), "Expected", 10000)
+    ),
+    "Pass", IF(ISBLANK([Expected]), ISBLANK([Actual]), NOT ISBLANK([Actual]) && ABS([Actual] - [Expected]) < 0.000001)
+)
+ORDER BY [Metric]

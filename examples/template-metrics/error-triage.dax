@@ -1,0 +1,13 @@
+// Run against the project built from this template's batchExample.
+EVALUATE
+ADDCOLUMNS(
+    UNION(
+        ROW("Metric", "Current systems", "Actual", [Current Systems], "Expected", 3),
+        ROW("Metric", "Comparable systems", "Actual", [Systems With Baseline], "Expected", 2),
+        ROW("Metric", "Excess failures", "Actual", [Estimated Excess Failures], "Expected", 591),
+        ROW("Metric", "Baseline despite current date", "Actual", CALCULATE([Baseline Error Rate], 'Traffic'[Period] = DATE(2026, 2, 1)), "Expected", 248.0 / 68000),
+        ROW("Metric", "Missing baseline", "Actual", CALCULATE([Error Rate Change], 'Traffic'[System] = "Notifications v2"), "Expected", BLANK())
+    ),
+    "Pass", IF(ISBLANK([Expected]), ISBLANK([Actual]), NOT ISBLANK([Actual]) && ABS([Actual] - [Expected]) < 0.000001)
+)
+ORDER BY [Metric]

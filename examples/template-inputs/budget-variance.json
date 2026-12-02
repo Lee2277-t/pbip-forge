@@ -1,0 +1,5 @@
+{
+  "id": "budget-variance-example",
+  "templateId": "budget-variance",
+  "variants": [{ "id": "imported", "csv": "budget-variance.csv" }]
+}

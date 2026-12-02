@@ -1,0 +1,12 @@
+导出批次;客户编号;获客渠道;活动日
+export-a;u1;Partner;2026-02-09
+export-a;u1;Direct;2026-02-09
+export-a;u2;Email, Owned;2026-02-02
+export-a;u1;Email, Owned;2026-02-02
+export-a;u2;Partner;2026-02-16
+export-a;u1;Direct;2026-02-23
+export-a;returning;Direct;2026-02-09
+export-a;returning;Direct;2026-01-26
+export-a;u3;Organic;2026-03-02
+export-a;u3;Organic;2026-03-09
+export-a;u4;Direct;2026-03-10

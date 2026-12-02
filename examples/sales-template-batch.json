@@ -1,0 +1,5 @@
+{
+  "id": "sales-template-example",
+  "templateId": "sales-executive",
+  "variants": [{ "id": "imported", "csv": "sales-template-data.csv" }]
+}

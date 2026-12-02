@@ -9,13 +9,23 @@
  * passes.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { buildProject } from '../src/forge.mjs'
 import { validateProject } from '../src/inspect.mjs'
+import { apply } from '../index.js'
+import { buildMeasureGraph, indirectMeasureUses } from '../src/dax-dependencies.mjs'
+import { measureKey, readMeasureTable } from '../src/review.mjs'
+import { renderReviewMarkdown } from '../src/review-markdown.mjs'
 
 const results = []
+const cli = fileURLToPath(new URL('../bin/pbip-forge.mjs', import.meta.url))
+const exec = promisify(execFile)
 
 async function check(name, fn) {
   try {
@@ -27,6 +37,19 @@ async function check(name, fn) {
 }
 
 const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pbip-forge-test-'))
+
+async function treeBytes(root) {
+  const files = {}
+  async function walk(directory) {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name)
+      if (entry.isDirectory()) await walk(file)
+      else if (entry.isFile()) files[path.relative(root, file)] = await fs.readFile(file)
+    }
+  }
+  await walk(root)
+  return files
+}
 
 const spec = {
   name: 'Self Test',
@@ -72,7 +95,7 @@ const spec = {
       title: 'Overview',
       visuals: [
         { type: 'card', values: ['Sales[Total Sales]'], title: 'Revenue' },
-        { type: 'bar', category: 'Product[Category]', values: ['Sales[Total Sales]'], title: 'By category' },
+        { type: 'bar', category: 'Product[Category]', values: ['Sales[Total Sales]'], title: 'By category', sort: { field: 'Product[Category]' } },
       ],
     },
     {
@@ -123,6 +146,89 @@ try {
     assert.equal(result.pages, 2)
     assert.equal(result.visuals, 5)
   })
+
+  await check('required TMDL validation fails closed when the engine is unavailable', async () => {
+    const env = { ...process.env, PBIP_FORGE_TMDL_DIR: path.join(workDir, 'missing-validator') }
+    const run = async (args) => {
+      try {
+        await exec(process.execPath, [cli, ...args, '--require-tmdl', '--json'], { env })
+      } catch (error) {
+        assert.equal(error.code, 1)
+        return JSON.parse(error.stdout)
+      }
+      assert.fail('Required TMDL validation must fail when the engine is unavailable')
+    }
+    const result = await run(['validate', built.project])
+    assert.equal(result.ok, false)
+    assert.equal(result.validation.tmdl.status, 'skipped')
+    assert.match(result.errors[0], /validation is required/)
+    const output = path.join(workDir, 'required-no-engine')
+    const manifest = fileURLToPath(new URL('../examples/regional-sales-batch.json', import.meta.url))
+    const batch = await run(['batch', manifest, '--output', output])
+    assert.equal(batch.ok, false)
+    assert.match(batch.error, /validation is required/)
+    await assert.rejects(fs.access(output), { code: 'ENOENT' })
+  })
+
+  if (process.env.PBIP_FORGE_TMDL_DIR) {
+    await check('standalone TMDL engine rejects a deliberately damaged model', async () => {
+      const valid = await validateProject(built.project, { requireTmdl: true })
+      assert.equal(valid.ok, true, JSON.stringify(valid.errors))
+      assert.equal(valid.validation.tmdl.validator, 'Microsoft.AnalysisServices TMDL serializer')
+      const file = path.join(valid.modelDir, 'definition', 'tables', 'Sales.tmdl')
+      const original = await fs.readFile(file, 'utf8')
+      try {
+        await fs.writeFile(file, 'table @@@ invalid syntax\n\tgarbage: ???\n')
+        const invalid = await validateProject(built.project, { requireTmdl: true })
+        assert.equal(invalid.ok, false)
+        assert.equal(invalid.validation.tmdl.status, 'failed')
+      } finally {
+        await fs.writeFile(file, original)
+      }
+    })
+
+    await check('published visual queries are checked against the parsed model', async () => {
+      const valid = await validateProject(built.project, { requireTmdl: true })
+      assert.equal(valid.validation.bindings.status, 'passed')
+      assert.ok(valid.validation.bindings.checked > 0)
+      const visuals = Object.entries(await treeBytes(built.reportDir))
+        .filter(([name]) => name.endsWith('visual.json'))
+        .map(([name, bytes]) => ({ file: path.join(built.reportDir, name), bytes, document: JSON.parse(bytes) }))
+      const card = visuals.find(({ document }) => document.visual.visualType.toLowerCase().includes('card'))
+      const chart = visuals.find(({ document }) => document.visual.query?.sortDefinition)
+      const cardField = Object.values(card.document.visual.query.queryState)[0].projections[0]
+      cardField.field.Measure.Property = 'Missing Revenue'
+      const sort = chart.document.visual.query.sortDefinition.sort[0]
+      sort.field.Column.Expression.SourceRef.Entity = 'Missing Product'
+      try {
+        await fs.writeFile(card.file, JSON.stringify(card.document))
+        await fs.writeFile(chart.file, JSON.stringify(chart.document))
+        const invalid = await validateProject(built.project, { requireTmdl: true })
+        assert.equal(invalid.ok, false)
+        assert.equal(invalid.validation.tmdl.status, 'passed')
+        assert.equal(invalid.validation.bindings.status, 'failed')
+        const issues = invalid.validation.bindings.issues
+        assert.ok(issues.some((issue) => issue.code === 'missing-measure' && issue.property === 'Missing Revenue'
+          && issue.pointer.includes('/projections/0/field')))
+        assert.ok(issues.some((issue) => issue.code === 'missing-table' && issue.table === 'Missing Product'
+          && issue.pointer.includes('/sortDefinition/sort/0/field')))
+      } finally {
+        await fs.writeFile(card.file, card.bytes)
+        await fs.writeFile(chart.file, chart.bytes)
+      }
+
+      try {
+        cardField.field = { NativeMeasure: { Language: 'dax', Expression: '1', DataType: 1, ProposedName: 'Constant' } }
+        await fs.writeFile(card.file, JSON.stringify(card.document))
+        const partial = await validateProject(built.project, { requireTmdl: true })
+        assert.equal(partial.ok, true)
+        assert.equal(partial.validation.bindings.status, 'partial')
+        assert.match(partial.warnings.join('\n'), /unverified/i)
+      } finally {
+        await fs.writeFile(card.file, card.bytes)
+      }
+    })
+  }
 
   await check('refuses to overwrite without overwrite: true', async () => {
     await assert.rejects(() => buildProject({ spec }, { outputDir: workDir }), /already exists/)
@@ -178,6 +284,1085 @@ try {
     assert.equal(result.ok, true)
     const model = await fs.readFile(path.join(result.modelDir, 'definition', 'model.tmdl'), 'utf8')
     assert.ok(model.includes("'Sales Fact'"), 'quoted table name missing from model.tmdl')
+  })
+
+  await check('batch CLI isolates three data sets and rebuilds byte for byte', async () => {
+    const input = path.join(workDir, 'batch-input')
+    await fs.mkdir(input)
+    await fs.writeFile(path.join(input, 'template.json'), JSON.stringify(spec))
+    await fs.writeFile(path.join(input, 'north.csv'), 'Region,Amount,ProductKey,Date\nNORTH_ONLY,4200,1,2024-01-05\n')
+    await fs.writeFile(path.join(input, 'south.csv'), 'Date,ProductKey,Region,Amount\n2024-02-02,2,SOUTH_ONLY,5100\n')
+    await fs.writeFile(path.join(input, 'west.csv'), 'Date,ProductKey,Region,Amount\n2024-03-08,3,WEST_ONLY,3200\n')
+    const variants = ['north', 'south', 'west'].map((id) => ({ id, csv: `${id}.csv` }))
+    const manifest = path.join(input, 'batch.json')
+    const writeManifest = (entries) => fs.writeFile(manifest, JSON.stringify({
+      id: 'self-test-sales', template: 'template.json', table: 'Sales', variants: entries,
+    }))
+    const command = (dir) => exec(process.execPath, [cli, 'batch', manifest, '--output', dir, '--json', '--no-validate'], { cwd: workDir })
+    await writeManifest(variants)
+    const out = path.join(workDir, 'batch-result')
+    const first = JSON.parse((await command(out)).stdout)
+    assert.equal(first.ok, true)
+    assert.deepEqual(first.variants.map((variant) => variant.id), ['north', 'south', 'west'])
+    const identifiers = new Set()
+    for (const [index, variant] of first.variants.entries()) {
+      assert.equal(variant.project, path.join(out, variant.id, 'Self Test.pbip'))
+      const verified = await validateProject(variant.project)
+      assert.equal(verified.ok, true, JSON.stringify(verified.errors))
+      assert.equal(verified.visuals, 5)
+      const { config } = JSON.parse(await fs.readFile(path.join(verified.modelDir, '.platform'), 'utf8'))
+      identifiers.add(config.logicalId)
+      const sales = await fs.readFile(path.join(verified.modelDir, 'definition', 'tables', 'Sales.tmdl'), 'utf8')
+      assert.ok(sales.includes(`"${variant.id.toUpperCase()}_ONLY", ${[4200, 5100, 3200][index]}`))
+      for (const other of variants.filter(({ id }) => id !== variant.id)) {
+        assert.ok(!sales.includes(`${other.id.toUpperCase()}_ONLY`), `${other.id} leaked into ${variant.id}`)
+      }
+    }
+    assert.equal(identifiers.size, 3)
+
+    await writeManifest([...variants].reverse())
+    const rebuilt = path.join(workDir, 'batch-rebuilt')
+    await command(rebuilt)
+    const original = await treeBytes(out)
+    assert.deepEqual(await treeBytes(rebuilt), original)
+    const receipt = JSON.parse(original['build-receipt.json'])
+    assert.equal(receipt.workflow, 'batch')
+    assert.equal(receipt.inputs.length, 3)
+    assert.equal(receipt.files.length, Object.keys(original).length - 1)
+    await assert.rejects(command(out), /Command failed/)
+    assert.deepEqual(await treeBytes(out), original)
+
+    await fs.writeFile(path.join(input, 'north.csv'), 'Date,ProductKey,Region,Amount\n2024-01-05,1,NORTH_ONLY,7200\n')
+    const reloaded = path.join(workDir, 'batch-refreshed-data')
+    await command(reloaded)
+    for (const id of ['south', 'west']) {
+      assert.deepEqual(await treeBytes(path.join(reloaded, id)), await treeBytes(path.join(out, id)))
+    }
+    assert.deepEqual(await treeBytes(path.join(reloaded, 'north', 'Self Test.Report')),
+      await treeBytes(path.join(out, 'north', 'Self Test.Report')))
+    const northData = await fs.readFile(path.join(reloaded, 'north', 'Self Test.SemanticModel', 'definition', 'tables', 'Sales.tmdl'), 'utf8')
+    assert.ok(northData.includes('"NORTH_ONLY", 7200'))
+
+    await fs.writeFile(path.join(input, 'west.csv'), 'Date,ProductKey,Region,Revenue\n2024-03-08,3,WEST_ONLY,3200\n')
+    await writeManifest(variants)
+    const invalid = path.join(workDir, 'batch-invalid')
+    await assert.rejects(command(invalid), (error) => {
+      const result = JSON.parse(error.stdout)
+      return result.ok === false && /west.*Amount/i.test(result.error)
+    })
+    await assert.rejects(fs.access(invalid), { code: 'ENOENT' })
+    assert.ok(!(await fs.readdir(workDir)).some((name) => name.startsWith('.pbip-batch-')))
+  })
+
+  await check('batch dry run locates all bad inputs and writing uses the same checks', async () => {
+    const input = path.join(workDir, 'preflight-input')
+    await fs.mkdir(input)
+    await fs.writeFile(path.join(input, 'template.json'), JSON.stringify(spec))
+    const manifest = path.join(input, 'batch.json')
+    const variants = ['north', 'south', 'west', 'east'].map((id) => ({ id, csv: `${id}.csv` }))
+    const csv = (id, contents) => fs.writeFile(path.join(input, `${id}.csv`), contents)
+    await fs.writeFile(manifest, JSON.stringify({ id: 'preflight-test', template: 'template.json', table: 'Sales', variants }))
+    const header = 'Date,ProductKey,Region,Amount\r\n'
+    await csv('north', '\uFEFF' + header + '2024-02-01,1,"North\r\nOffice","1,200"\r\n')
+    await csv('south', header + '2024-02-01,2,"South\r\nOffice",540\r\n2024-02-30,2.5,South,"1,20"\r\n')
+    await csv('west', 'Date,ProductKey,Region,Revenue\n2024-02-01,3,West,780\n')
+    await csv('east', header + '2024-02-01,3,"unfinished,780\r\n')
+    const outputParent = path.join(workDir, 'preflight-unused')
+    const run = (args) => exec(process.execPath, [cli, 'batch', manifest, ...args, '--json'], { cwd: workDir })
+    const failure = async (args) => {
+      try {
+        await run(args)
+        assert.fail('Expected the batch command to fail')
+      } catch (error) {
+        assert.equal(error.code, 1)
+        return JSON.parse(error.stdout)
+      }
+    }
+    const result = await failure(['--dry-run', '--output', path.join(outputParent, 'build')])
+    assert.equal(result.ok, false)
+    assert.equal(result.dryRun, true)
+    const [north, south, west, east] = result.variants
+    assert.equal(north.ok, true)
+    assert.equal(north.rows, 1)
+    assert.deepEqual(south.issues.map(({ line, column }) => [line, column]), [[4, 'Date'], [4, 'ProductKey'], [4, 'Amount']])
+    assert.match(west.issues[0].message, /missing.*Amount/i)
+    assert.equal(east.issues[0].line, 2)
+    assert.match(east.issues[0].message, /quoted/i)
+    const build = await failure(['--output', path.join(outputParent, 'build')])
+    assert.deepEqual(build.variants, result.variants)
+    await assert.rejects(fs.access(outputParent), { code: 'ENOENT' })
+
+    await csv('north', header + '2024-02-01,9007199254740993,North,500\r\n')
+    await csv('south', header + '2024-02-01,2,South\r\n')
+    await csv('west', header + '2024-02-01T12:30,2,West,500\r\n'.repeat(30))
+    await csv('east', Buffer.concat([Buffer.from(header), Buffer.from([0xff])]))
+    const second = await failure(['--dry-run'])
+    const [unsafe, uneven, limited, encoding] = second.variants
+    assert.match(unsafe.issues[0].message, /exact integer range/)
+    assert.equal(uneven.issues[0].code, 'csv-row-width')
+    assert.equal(limited.issueCount, 30)
+    assert.equal(limited.issues.length, 25)
+    assert.match(limited.issues[0].message, /date-only/i)
+    assert.equal(encoding.issues[0].code, 'csv-encoding')
+
+    await csv('north', '\uFEFF' + header + '2024-02-01,1,"North\r\nOffice","1,200"\r\n')
+    for (const id of ['south', 'west', 'east']) await csv(id, header + `2024-02-01,2,${id},500\r\n`)
+    const ready = JSON.parse((await run(['--dry-run'])).stdout)
+    assert.equal(ready.ok, true)
+    assert.ok(ready.variants.every((variant) => variant.rows === 1 && variant.issueCount === 0))
+    await assert.rejects(exec(process.execPath, [cli, 'build', path.join(input, 'template.json'),
+      '--output', outputParent, '--dry-run']), /--dry-run is supported by the batch command/)
+    await assert.rejects(fs.access(outputParent), { code: 'ENOENT' })
+  })
+
+  await check('batch maps export columns before validation and preserves the generated project bytes', async () => {
+    const directory = path.join(workDir, 'export column mapping')
+    await fs.mkdir(directory)
+    const manifest = path.join(directory, 'batch.json')
+    const write = (name, text) => fs.writeFile(path.join(directory, name), text)
+    const setVariants = variants => write('batch.json', JSON.stringify({ id: 'mapped-sales', templateId: 'sales-executive', variants }))
+    const command = async (...args) => JSON.parse((await exec(process.execPath, [cli, 'batch', manifest, ...args, '--json'], { cwd: directory })).stdout)
+    const header = 'Date,Region,Channel,Revenue,Target,Orders\n'
+    await write('standard-north.csv', header + '2026-02-01,North,Direct,123.5,130,2\n')
+    await write('standard-south.csv', header + '2026-02-01,South,Retail,50,70,3\n')
+    await setVariants([{ id: 'north', csv: 'standard-north.csv' }, { id: 'south', csv: 'standard-south.csv' }])
+    const base = await command('--output', 'standard', '--no-validate')
+
+    const northHeader = 'Memo;\u5355\u6570;Target;Region;Date;\u5b9e\u9645\u6536\u5165;Channel\r\n'
+    const northRow = '"PRIVATE UNUSED\r\nEXPORT NOTE";2;130;North;2026-02-01;123.5;Direct\r\n'
+    await write('export-north.csv', northHeader + northRow)
+    await write('export-south.csv', 'Channel,Region,Date,Revenue,Orders,Target,Source\nRetail,South,2026-02-01,50,3,70,Audit Only\n')
+    const north = { id: 'north', csv: 'export-north.csv', columnMap: { Revenue: '\u5b9e\u9645\u6536\u5165', Orders: '\u5355\u6570' } }
+    const south = { id: 'south', csv: 'export-south.csv', columnMap: {} }
+    await setVariants([north, south])
+    const dry = await command('--dry-run')
+    assert.equal(dry.ok, true)
+    assert.deepEqual(dry.variants[0].headers, ['Memo', '\u5355\u6570', 'Target', 'Region', 'Date', '\u5b9e\u9645\u6536\u5165', 'Channel'])
+    assert.deepEqual(dry.variants[0].columns.find(column => column.column === 'Revenue'), { column: 'Revenue', sourceColumn: '\u5b9e\u9645\u6536\u5165' })
+    assert.deepEqual(dry.variants.map(variant => variant.ignoredHeaders), [['Memo'], ['Source']])
+    const built = await command('--output', 'mapped', '--no-validate')
+    assert.deepEqual(built.variants.map(variant => variant.columns), dry.variants.map(variant => variant.columns))
+    for (const [i, variant] of built.variants.entries()) {
+      const original = await treeBytes(path.dirname(base.variants[i].project))
+      const generated = await treeBytes(path.dirname(variant.project))
+      assert.deepEqual(generated, original)
+    }
+    const [baseReceipt, mappedReceipt] = await Promise.all([base, built].map(async result => JSON.parse(await fs.readFile(result.receipt, 'utf8'))))
+    assert.deepEqual(baseReceipt.files, mappedReceipt.files)
+    assert.notDeepEqual(baseReceipt.inputs, mappedReceipt.inputs)
+
+    const rejects = async (variants, inspect) => {
+      await setVariants(variants)
+      await assert.rejects(command('--output', 'must-not-write', '--no-validate'), error => {
+        assert.equal(error.code, 1)
+        inspect(JSON.parse(error.stdout).variants[0])
+        return true
+      })
+      await assert.rejects(fs.access(path.join(directory, 'must-not-write')), { code: 'ENOENT' })
+    }
+    await rejects([{ id: 'strict', csv: north.csv }], variant => {
+      assert.ok(variant.headers.includes('\u5b9e\u9645\u6536\u5165'))
+      assert.ok(variant.issues.some(issue => issue.code === 'csv-header'))
+    })
+    await rejects([{ ...north, columnMap: { ...north.columnMap, Target: ' \u5b9e\u9645\u6536\u5165 ', Channel: 'No such source', Unknown: 'Memo' } }], variant => {
+      assert.deepEqual(variant.issues.map(issue => issue.code), ['csv-map-unknown-column', 'csv-map-missing-source', 'csv-map-reused-source'])
+    })
+    await write('duplicates.csv', northHeader.replace('Channel\r\n', 'Channel; \u5b9e\u9645\u6536\u5165 \r\n') + northRow.replace('Direct\r\n', 'Direct;100\r\n'))
+    await rejects([{ ...north, csv: 'duplicates.csv' }], variant => {
+      assert.equal(variant.issues[0].code, 'csv-map-ambiguous-source')
+      assert.equal(variant.issues[0].line, 1)
+    })
+    await write('bad-values.csv', northHeader + northRow.replace('123.5', 'abc') + northRow.replace(';2;', ';-1;'))
+    await rejects([{ ...north, csv: 'bad-values.csv' }], variant => {
+      assert.deepEqual(variant.issues.map(({ code, line, column, sourceColumn }) => [code, line, column, sourceColumn]), [
+        ['csv-cell-type', 2, 'Revenue', '\u5b9e\u9645\u6536\u5165'], ['csv-template-row', 4, 'Orders', '\u5355\u6570'],
+      ])
+    })
+  })
+
+  await check('MCP and DSH expose batch preflight, generation, and receipt verification', async () => {
+    const server = fileURLToPath(new URL('../mcp/server.mjs', import.meta.url))
+    const examples = fileURLToPath(new URL('../examples/', import.meta.url))
+    const manifestPath = path.join(examples, 'regional-sales-batch.json')
+    const north = path.join(workDir, 'north.csv')
+    const south = path.join(workDir, 'south.csv')
+    const header = 'Date,Region,Channel,Revenue,Target,Orders\n'
+    await fs.writeFile(north, 'Date;Region;Channel;Booked;Target;Orders;Audit\n2026-02-01;North;Direct;1250;1200;25;Unused\n')
+    await fs.writeFile(south, header + '2026-02-01,South,Partner,invalid,900,18\n')
+    const manifest = {
+      id: 'agent-sales', templateId: 'sales-executive',
+      variants: [{ id: 'north', csv: north, columnMap: { Revenue: 'Booked' } }, { id: 'south', csv: south }],
+    }
+    const native = new Map()
+    apply({ tools: { register(tool) { native.set(tool.name, tool) } } })
+    const rpc = async (method, params) => {
+      const running = exec(process.execPath, [server], { cwd: workDir, timeout: 120_000 })
+      running.child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\n')
+      const { stdout } = await running
+      const reply = JSON.parse(stdout)
+      assert.ok(reply.result, JSON.stringify(reply.error))
+      return reply.result
+    }
+    const mcp = async (name, args) => {
+      const reply = await rpc('tools/call', { name, arguments: args })
+      const body = JSON.parse(reply.content[0].text)
+      assert.equal(Boolean(reply.isError), !body.ok)
+      return body
+    }
+    const dsh = async (name, args) => JSON.parse(await native.get(name).execute(args))
+    const batch = 'powerbi_batch'
+    const compare = 'powerbi_compare_output'
+    const { tools } = await rpc('tools/list')
+    for (const name of [batch, compare]) {
+      const discovered = tools.find(tool => tool.name === name)
+      assert.ok(discovered)
+      assert.deepEqual(discovered.inputSchema, native.get(name)?.parameters)
+    }
+    const clients = [['mcp', mcp], ['dsh', dsh]]
+    for (const [host, call] of clients) {
+      const preflight = await call(batch, { manifestPath, dryRun: true })
+      assert.equal(preflight.ok, true, preflight.error)
+      assert.deepEqual(preflight.variants.map(({ id }) => id), ['north', 'south', 'west'])
+      const outputDir = path.join(workDir, host, 'batch')
+      for (const dryRun of [true, false]) {
+        const invalid = await call(batch, { manifest, dryRun, outputDir })
+        assert.equal(invalid.ok, false)
+        assert.deepEqual(invalid.variants.map(({ ok }) => ok), [true, false])
+        assert.equal(invalid.variants[1].issues[0].column, 'Revenue')
+        assert.equal(invalid.variants[1].issues[0].line, 2)
+      }
+      assert.match((await call(batch, { manifestPath, manifest, dryRun: true })).error, /exactly one/)
+      const relative = { ...manifest, variants: [{ id: 'north', csv: 'north.csv' }] }
+      assert.match((await call(batch, { manifest: relative, dryRun: true })).error, /absolute CSV path/)
+      await assert.rejects(fs.access(path.dirname(outputDir)), { code: 'ENOENT' })
+    }
+    await fs.writeFile(south, header + '2026-02-01,South,Partner,850,900,18\n')
+    const requireTmdl = Boolean(process.env.PBIP_FORGE_TMDL_DIR)
+    for (const [host, call] of clients) {
+      const outputDir = path.join(workDir, host, 'batch')
+      const dry = await call(batch, { manifest, dryRun: true, outputDir })
+      assert.equal(dry.ok, true, dry.error)
+      assert.deepEqual(dry.variants[0].ignoredHeaders, ['Audit'])
+      await assert.rejects(fs.access(path.dirname(outputDir)), { code: 'ENOENT' })
+      const generated = await call(batch, { manifest, outputDir, requireTmdl })
+      assert.equal(generated.ok, true, generated.error)
+      assert.deepEqual(generated.variants.map(({ id, rows }) => [id, rows]), [['north', 1], ['south', 1]])
+      for (const variant of generated.variants) {
+        await fs.access(variant.project)
+        if (requireTmdl) {
+          assert.equal(variant.validation.tmdl.status, 'passed')
+          assert.equal(variant.validation.bindings.status, 'passed')
+        }
+      }
+      const delivery = await call('powerbi_verify_output', { outputDir })
+      assert.equal(delivery.ok, true, delivery.error)
+      assert.equal(delivery.receipt, generated.receipt)
+      const receipt = JSON.parse(await fs.readFile(delivery.receipt, 'utf8'))
+      assert.notEqual(receipt.inputs[0].sha256, receipt.inputs[1].sha256)
+    }
+    for (const [, call] of clients) {
+      const directories = { baselineDir: path.join(workDir, 'mcp', 'batch'), candidateDir: path.join(workDir, 'dsh', 'batch') }
+      const same = await call(compare, { ...directories, expectDataOnly: true, includeReviewMarkdown: true })
+      assert.equal(same.scope, 'identical')
+      assert.equal(same.ok, true)
+      assert.deepEqual(same.files, [])
+      const { stdout } = await exec(process.execPath, [cli, 'compare-output', directories.baselineDir, directories.candidateDir,
+        '--expect-data-only', '--markdown'])
+      assert.equal(same.reviewMarkdown, stdout)
+      const receipt = await fs.readFile(path.join(directories.baselineDir, 'build-receipt.json'))
+      const digest = createHash('sha256').update(receipt).digest('hex')
+      assert.equal(same.evidence.baselineReceiptSha256, digest)
+      assert.match(stdout, new RegExp(digest))
+      const missing = await call(compare, { ...directories, candidateDir: path.join(workDir, 'missing delivery') })
+      assert.equal(missing.ok, false)
+      assert.equal(missing.baseline.ok, true)
+      assert.match(missing.candidate.error, /Build receipt missing/)
+      const misspelled = await call(compare, { ...directories, expectDataOny: true })
+      assert.equal(misspelled.ok, false)
+      assert.match(misspelled.error, /Unknown comparison option: expectDataOny/)
+    }
+  })
+
+  await check('delivery comparison explains measure, binding and layout changes and flags tampering', async () => {
+    const root = path.join(workDir, 'version review')
+    await fs.mkdir(root)
+    const csv = path.join(root, 'orders.csv')
+    const definition = path.join(root, 'template.json')
+    const manifest = path.join(root, 'batch.json')
+    const versions = { id: 'stable-report', template: 'template.json', table: 'Sales', variants: [{ id: 'current', csv: 'orders.csv' }] }
+    const data = amount => fs.writeFile(csv, `Date,ProductKey,Region,Amount\n2024-01-05,1,North,${amount}\n`)
+    const command = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: root })).stdout)
+    const build = async (name) => {
+      await command('batch', manifest, '--output', name, '--no-validate')
+      return name
+    }
+    await fs.writeFile(definition, JSON.stringify(spec))
+    await fs.writeFile(manifest, JSON.stringify(versions))
+    await data(100)
+    const baseline = await build('baseline')
+    await data(200)
+    const fresh = await build('new data')
+
+    const delta = await command('compare-output', baseline, fresh, '--expect-data-only')
+    assert.equal(delta.scope, 'data-only')
+    assert.deepEqual(delta.inputs.map(({ id, code }) => [id, code]), [['current', 'modified']])
+    assert.equal(delta.files.length, 1)
+    const [file] = delta.files
+    assert.equal(file.area, 'embedded-data')
+    assert.deepEqual([file.beforeRows, file.afterRows], [1, 1])
+    assert.match(file.path, /\/tables\/Sales\.tmdl$/)
+    assert.deepEqual(file.rowChanges, { status: 'compared', beforeRows: 1, afterRows: 1,
+      retained: 0, added: 1, removed: 1, removedPercent: 100 })
+
+    const altered = structuredClone(spec)
+    const salesMeasures = altered.model.tables[1].measures
+    salesMeasures[0].expression = "VAR Total = SUM('Sales'[Amount])\n\nRETURN Total + 1"
+    salesMeasures[0].format = '0.00'
+    salesMeasures.splice(1, 1, { name: "Owner's QA", expression: '[Total Sales]' })
+    altered.pages[0].title = 'New layout title'
+    altered.pages[0].visuals[0].values = ["Sales[Owner's QA]"]
+    altered.pages[0].visuals[0].width = 250
+    await fs.writeFile(definition, JSON.stringify(altered))
+    const review = await build('formula and layout')
+    const changed = await command('compare-output', fresh, review)
+    assert.equal(changed.scope, 'review-required')
+    for (const [flags, expected] of [[['--expect-data-ony'], /Unknown option/], [['--overwrite'], /Unsupported compare-output option/],
+      [['extra-directory'], /exactly two delivery directories/]]) {
+      await assert.rejects(command('compare-output', fresh, review, ...flags), error => {
+        assert.equal(error.code, 1)
+        const result = JSON.parse(error.stdout)
+        assert.equal(result.ok, false)
+        assert.match(result.error, expected)
+        return true
+      })
+    }
+    assert.deepEqual(changed.inputs, [])
+    const model = changed.files.find(entry => entry.path === file.path && entry.area === 'model')
+    assert.ok(model)
+    assert.deepEqual(model.details.map(({ name, code, property }) => [name, code, property]), [
+      ['Total Sales', 'modified', 'expression'], ['Total Sales', 'modified', 'formatString'],
+      ['Average Sale', 'removed', undefined], ["Owner's QA", 'added', undefined],
+    ])
+    assert.equal(model.details[0].before, "SUM('Sales'[Amount])")
+    assert.equal(model.details[0].after, salesMeasures[0].expression)
+    assert.equal(model.details[1].after, '0.00')
+    const page = changed.files.find(entry => entry.area === 'report' && entry.path.endsWith('/page.json'))
+    assert.deepEqual(page.details, [{ pointer: '/displayName', kind: 'property', code: 'modified',
+      before: 'Overview', after: 'New layout title' }])
+    const visual = changed.files.find(entry => entry.details?.some(detail => detail.kind === 'binding'))
+    assert.equal(visual.visual.title, 'Revenue')
+    const binding = visual.details.find(detail => detail.pointer.endsWith('/Measure/Property'))
+    assert.equal(binding.before, 'Total Sales')
+    assert.equal(binding.after, "Owner's QA")
+    assert.ok(visual.details.some(detail => detail.kind === 'layout' && detail.pointer === '/position/width' && detail.after === 250))
+    const impact = model.affectedVisuals.find(entry => entry.name === 'Total Sales')
+    assert.ok(impact.baseline.references.some(reference => reference.file === visual.path
+      && reference.pointer === binding.pointer && reference.page === 'Overview'))
+    assert.equal(impact.baseline.visualCount, 2)
+    assert.equal(impact.candidate.visualCount, 1)
+    assert.ok(impact.candidate.references.every(reference => reference.file !== visual.path))
+    assert.equal(impact.indirect.baseline.visualCount, 0)
+    assert.equal(impact.indirect.candidate.visualCount, 1)
+    assert.ok(impact.indirect.candidate.references.some(reference => reference.file === visual.path
+      && reference.chain.map(measure => measure.name).join(' > ') === "Total Sales > Owner's QA"))
+    assert.ok(model.affectedVisuals.find(entry => entry.name === "Owner's QA").candidate.references
+      .some(reference => reference.file === visual.path && reference.page === 'New layout title'))
+    await assert.rejects(command('compare-output', fresh, review, '--expect-data-only'), error => {
+      const rejected = JSON.parse(error.stdout)
+      assert.equal(rejected.scope, 'review-required')
+      assert.equal(rejected.candidate.ok, true)
+      assert.equal(error.code, 1)
+      return true
+    })
+    await assert.rejects(exec(process.execPath, [cli, 'compare-output', fresh, review, '--expect-data-only', '--markdown'], { cwd: root }), error => {
+      assert.equal(error.code, 1)
+      assert.match(error.stdout, /Blocked by review checks/)
+      assert.match(error.stdout, /Visual impact/)
+      assert.match(error.stdout, /Data-only updates \| Stable report and model definition \| Blocked/)
+      assert.doesNotMatch(error.stdout, /RETURN Total|SUM\(/)
+      assert.ok(!error.stdout.includes(root))
+      return true
+    })
+
+    versions.variants.push({ id: 'added', csv: 'orders.csv' })
+    await fs.writeFile(manifest, JSON.stringify(versions))
+    const extended = await build('new variant')
+    const added = await command('compare-output', review, extended)
+    assert.equal(added.scope, 'review-required')
+    assert.deepEqual(added.inputs.map(({ id, code }) => [id, code]), [['added', 'added']])
+    assert.ok(added.files.some(item => item.code === 'added' && item.area === 'project'))
+    const removed = await command('compare-output', extended, review)
+    assert.ok(removed.files.some(item => item.code === 'removed' && item.area === 'project'))
+    const removedRows = removed.files.filter(item => item.code === 'removed' && item.rowChanges)
+    assert.equal(removedRows.length, 2)
+    assert.ok(removedRows.every(item => item.rowChanges.removedPercent === 100))
+
+    await fs.appendFile(path.join(root, review, file.path), '\n// edited after build\n')
+    await assert.rejects(command('compare-output', fresh, review), error => {
+      const rejected = JSON.parse(error.stdout)
+      assert.equal(rejected.scope, undefined)
+      assert.equal(rejected.baseline.ok, true)
+      assert.equal(rejected.candidate.ok, false)
+      assert.deepEqual(rejected.candidate.issues.map(item => [item.code, item.path]), [['modified', file.path]])
+      assert.equal(error.code, 1)
+      return true
+    })
+    await assert.rejects(exec(process.execPath, [cli, 'compare-output', fresh, review, '--markdown'], { cwd: root }), error => {
+      assert.equal(error.code, 1)
+      assert.match(error.stdout, /Comparison incomplete/)
+      assert.match(error.stdout, /Candidate \| Unverified/)
+      assert.match(error.stdout, /Receipt issues/)
+      assert.ok(!error.stdout.includes(root))
+      return true
+    })
+  })
+
+  await check('Markdown review bounds lists and neutralizes formatting in filenames and visual titles', async () => {
+    const files = Array.from({ length: 43 }, (_, index) => ({ path: `reports/file-${index}.json`, area: 'report', code: 'modified' }))
+    files[0].visual = { title: '<script>alert(0)</script> | [link](https://example.com)\n# Heading @somebody' }
+    const output = renderReviewMarkdown({ ok: true, scope: 'review-required', files, inputs: [] })
+    assert.match(output, /\*\*Review required\*\*/)
+    assert.match(output, /Showing 40 of 43 entries/)
+    assert.match(output, /&#60;script&#62;/)
+    assert.match(output, /&#124; &#91;link&#93;/)
+    assert.doesNotMatch(output, /<script>|https:\/\/example\.com|\n# Heading|@somebody/)
+    assert.doesNotMatch(output, /file-42/)
+  })
+
+  await check('row removal policy detects replacement with unchanged counts and preserves duplicate multiplicity', async () => {
+    const directory = path.join(workDir, 'row comparison')
+    await fs.mkdir(directory)
+    const template = path.join(directory, 'template.json')
+    const filename = path.join(directory, 'rows.csv')
+    const manifest = path.join(directory, 'batch.json')
+    await fs.writeFile(template, JSON.stringify(spec))
+    await fs.writeFile(manifest, JSON.stringify({ id: 'row-review', template: 'template.json', table: 'Sales',
+      variants: [{ id: 'sample', csv: 'rows.csv' }] }))
+    const command = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory })).stdout)
+    const build = async (name, values) => {
+      await fs.writeFile(filename, 'Date,ProductKey,Region,Amount\n'
+        + values.map(value => `2024-01-05,1,"Private #(lf) Test Area",${value}\n`).join(''))
+      await command('batch', manifest, '--output', name, '--no-validate')
+      return name
+    }
+    const baseline = await build('baseline', [1, 1, 2])
+    const appended = await build('appended', [2, 3, 1, 1])
+    const extension = await command('compare-output', baseline, appended, '--max-removed-row-percent', '0')
+    assert.equal(extension.scope, 'data-only')
+    assert.deepEqual(extension.rowPolicy.violations, [])
+    assert.deepEqual(extension.files[0].rowChanges, { status: 'compared', beforeRows: 3, afterRows: 4,
+      retained: 3, added: 1, removed: 0, removedPercent: 0 })
+    assert.doesNotMatch(JSON.stringify(extension), /Private .*Test Area/)
+
+    const replaced = await build('replaced', [2, 3, 1])
+    const result = await command('compare-output', baseline, replaced, '--max-removed-row-percent', '34')
+    assert.deepEqual(result.files[0].rowChanges, { status: 'compared', beforeRows: 3, afterRows: 3,
+      retained: 2, added: 1, removed: 1, removedPercent: 100 / 3 })
+    await command('compare-output', baseline, replaced, '--max-removed-row-percent', String(100 / 3))
+    await assert.rejects(command('compare-output', baseline, replaced, '--max-removed-row-percent', '33'), error => {
+      const failure = JSON.parse(error.stdout)
+      assert.equal(error.code, 1)
+      assert.equal(failure.scope, 'data-only')
+      assert.deepEqual(failure.rowPolicy.violations, [{ path: result.files[0].path, code: 'removed-row-limit', removedPercent: 100 / 3 }])
+      return true
+    })
+
+    const altered = structuredClone(spec)
+    altered.model.tables[1].columns.find(column => column.name === 'Amount').type = 'int64'
+    await fs.writeFile(template, JSON.stringify(altered))
+    const schema = await build('schema', [1, 1, 2])
+    await assert.rejects(command('compare-output', baseline, schema, '--max-removed-row-percent', '100'), error => {
+      const failure = JSON.parse(error.stdout)
+      assert.equal(error.code, 1)
+      assert.deepEqual(failure.files[0].rowChanges, { status: 'unavailable', reason: 'different-schema' })
+      assert.equal(failure.rowPolicy.violations[0].code, 'row-comparison-unavailable')
+      return true
+    })
+  })
+
+  await check('business key reconciliation separates corrected values from removed keys and rejects invalid keys', async () => {
+    const directory = path.join(workDir, 'business-key review')
+    await fs.mkdir(directory)
+    const renamed = structuredClone(spec)
+    const columnName = 'Region, "Area"'
+    Object.assign(renamed.model.tables[1].columns.find(column => column.name === 'Region'), { name: columnName, sourceName: 'CSV Area' })
+    renamed.model.roles[0].tables.Sales = `[${columnName}] = "North"`
+    renamed.pages[0].visuals[1].category = `Sales[${columnName}]`
+    renamed.pages[1].visuals[0].values[2] = `Sales[${columnName}]`
+    await fs.writeFile(path.join(directory, 'template.json'), JSON.stringify(renamed))
+    await fs.writeFile(path.join(directory, 'manifest.json'), JSON.stringify({ id: 'key-review', template: 'template.json', table: 'Sales',
+      variants: [{ id: 'sample', csv: 'input.csv' }] }))
+    const config = path.join(directory, 'row keys.json')
+    const keys = columns => fs.writeFile(config, '\uFEFF' + JSON.stringify([{ table: 'Sales', columns }]))
+    await keys(['Date', columnName])
+    const command = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory })).stdout)
+    const build = async (name, rows) => {
+      const quote = value => `"${value.replaceAll('"', '""')}"`
+      await fs.writeFile(path.join(directory, 'input.csv'), 'Date,ProductKey,CSV Area,Amount\r\n'
+        + rows.map(([region, amount]) => `2024-01-05,1,${quote(region)},${amount}\r\n`).join(''))
+      await command('batch', 'manifest.json', '--output', name, '--no-validate')
+      return name
+    }
+    const privateKey = 'Private "key", #(#)(lf)\r\nexample'
+    const baseline = await build('baseline', [[privateKey, 1], ['South', 5]])
+    const updated = await build('updated', [['South', 5], [privateKey, 2], ['East', 7]])
+    const compare = (before, after, ...args) => command('compare-output', before, after, '--row-keys', config, ...args)
+    const ready = await compare(baseline, updated, '--expect-data-only', '--max-removed-key-percent', '0')
+    const [summary] = ready.keyedTables
+    assert.deepEqual([summary.beforeRows, summary.afterRows, summary.unchanged, summary.updated, summary.added, summary.removed], [2, 3, 1, 1, 1, 0])
+    assert.deepEqual(summary.changedColumns, [{ column: 'Amount', rows: 1 }])
+    assert.deepEqual(ready.keyPolicy.violations, [])
+    assert.equal(ready.files[0].rowChanges.removed, 1)
+    assert.doesNotMatch(JSON.stringify(ready), /Private/)
+
+    const replaced = await build('replaced', [[privateKey, 2], ['East', 7]])
+    const accepted = await compare(baseline, replaced, '--max-removed-key-percent', '50')
+    assert.equal(accepted.keyedTables[0].removed, 1)
+    await assert.rejects(compare(baseline, replaced, '--max-removed-key-percent', '49.9'), error => {
+      const result = JSON.parse(error.stdout)
+      assert.equal(error.code, 1)
+      assert.equal(result.keyPolicy.violations[0].code, 'removed-key-limit')
+      assert.equal(result.keyPolicy.violations[0].removedPercent, 50)
+      return true
+    })
+
+    const duplicate = await build('duplicate', [[privateKey, 1], [privateKey, 2]])
+    const empty = await build('empty', [['', 1]])
+    for (const [candidate, reason] of [[duplicate, 'duplicate-key'], [empty, 'empty-key']]) {
+      await assert.rejects(compare(baseline, candidate), error => {
+        const [result] = JSON.parse(error.stdout).keyedTables
+        assert.equal(result.status, 'unavailable')
+        assert.equal(result.side, 'candidate')
+        assert.equal(result.reason, reason)
+        return true
+      })
+    }
+    await assert.rejects(compare(duplicate, duplicate), error => {
+      const result = JSON.parse(error.stdout)
+      assert.equal(result.scope, 'identical')
+      assert.equal(result.keyedTables[0].reason, 'duplicate-key')
+      assert.equal(result.keyedTables[0].side, 'baseline')
+      return true
+    })
+    await keys(['Region'])
+    await assert.rejects(compare(baseline, updated), error => {
+      const [result] = JSON.parse(error.stdout).keyedTables
+      assert.equal(result.reason, 'missing-key-column')
+      assert.deepEqual(result.columnsMissing, ['Region'])
+      return true
+    })
+    await fs.writeFile(config, JSON.stringify([{ table: 'Missing', columns: ['Date'] }]))
+    await assert.rejects(compare(baseline, updated, '--max-removed-key-percent', '100'), error => {
+      const result = JSON.parse(error.stdout)
+      assert.equal(result.keyedTables[0].reason, 'table-not-found')
+      assert.equal(result.keyPolicy.violations[0].code, 'key-comparison-unavailable')
+      return true
+    })
+    await assert.rejects(command('compare-output', baseline, updated, '--max-removed-key-percent', '0'), error => {
+      assert.match(JSON.parse(error.stdout).error, /requires rowKeys/)
+      return true
+    })
+  })
+
+  await check('numeric controls compare exact decimal totals and distinguish blank data from zero', async () => {
+    const directory = path.join(workDir, 'numeric controls')
+    await fs.mkdir(directory)
+    const definition = structuredClone(spec)
+    definition.model.tables[1].columns.push({ name: 'Scientific', type: 'double' }, { name: 'Estimated', type: 'double' })
+    await fs.writeFile(path.join(directory, 'template.json'), JSON.stringify(definition))
+    await fs.writeFile(path.join(directory, 'manifest.json'), JSON.stringify({ id: 'total-review', template: 'template.json', table: 'Sales',
+      variants: [{ id: 'sample', csv: 'input.csv' }] }))
+    const config = path.join(directory, 'row-keys.json')
+    const command = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory })).stdout)
+    const build = async (name, amount) => {
+      await fs.writeFile(path.join(directory, 'input.csv'), 'Date,ProductKey,Region,Amount,Scientific,Estimated\n'
+        + `2024-01-05,1,North,${amount},1e-7,\n2024-01-05,1,South,0.2,2e-7,\n2024-01-05,1,East,-0.3,-3e-7,\n`
+        + '2024-01-05,1,West,,,\n')
+      await command('batch', 'manifest.json', '--output', name, '--no-validate')
+      return name
+    }
+    const baseline = await build('baseline', '0.1')
+    const candidate = await build('candidate', '0.2')
+    const compare = async (numericTotals, reverse = false) => {
+      await fs.writeFile(config, JSON.stringify([{ table: 'Sales', columns: ['Date', 'Region'], numericTotals }]))
+      return command('compare-output', reverse ? candidate : baseline, reverse ? baseline : candidate,
+        '--row-keys', config, '--max-removed-key-percent', '0')
+    }
+    const accepted = await compare([{ column: 'Amount', maxAbsoluteDelta: '0.10' }, { column: 'Scientific', maxAbsoluteDelta: 0 }, { column: 'Estimated' }])
+    const [summary] = accepted.keyedTables
+    assert.equal(summary.removed, 0)
+    const [amount, scientific, empty] = summary.numericTotals
+    assert.deepEqual(amount, { column: 'Amount', status: 'compared', baseline: { sum: '0', observed: 3, blank: 1 },
+      candidate: { sum: '0.1', observed: 3, blank: 1 }, delta: '0.1', maxAbsoluteDelta: '0.1' })
+    assert.equal(scientific.baseline.sum, '0')
+    assert.equal(scientific.delta, '0')
+    assert.deepEqual(empty.baseline, { sum: null, observed: 0, blank: 4 })
+    assert.equal(empty.delta, null)
+    const reverse = await compare([{ column: 'Amount', maxAbsoluteDelta: 0.1 }], true)
+    assert.equal(reverse.keyedTables[0].numericTotals[0].delta, '-0.1')
+    await assert.rejects(compare([{ column: 'Amount', maxAbsoluteDelta: '0.099999999999999999999' },
+      { column: 'Estimated', maxAbsoluteDelta: '0' }, { column: 'Region' }, { column: 'Missing' }]), error => {
+      const result = JSON.parse(error.stdout)
+      assert.equal(error.code, 1)
+      assert.deepEqual(result.keyPolicy.violations, [])
+      assert.deepEqual(result.numericIssues.map(({ column, code }) => [column, code]), [
+        ['Amount', 'numeric-delta-limit'], ['Estimated', 'numeric-total-unavailable'],
+        ['Region', 'non-numeric-column'], ['Missing', 'missing-numeric-column'],
+      ])
+      return true
+    })
+  })
+
+  await check('static DAX traces cross-table paths without counting comments, strings or ambiguous columns', async () => {
+    const source = readMeasureTable([
+      "table 'QA''s Measures'",
+      "\tmeasure 'Direct rate' = 1",
+      "\tmeasure 'Bracket ] name' = 1",
+      "\tmeasure 'Cycle left' = [Cycle right]",
+      "\tmeasure 'Cycle right' = [Cycle left] + 'QA''s Measures'[Direct rate]",
+    ].join('\n'))
+    const derived = readMeasureTable([
+      'table KPIs',
+      "\tmeasure 'Eligible Rate' = DIVIDE('qa''s measures' /* same source */ [DIRECT RATE], 2)",
+      "\tmeasure 'Final KPI' = [Eligible Rate] * 100",
+      "\tmeasure 'Independent' = LEN(\"quoted \"\"[Direct rate]\"\"\") + Ops[Direct rate]",
+      '\t\tformatString: "[Direct rate]"',
+      "\tmeasure 'Ignored comments' =",
+      '\t\t\t// [Direct rate]',
+      '\t\t\t-- [Direct rate]',
+      '\t\t\t1 /* [Direct rate] */',
+      "\tmeasure 'Ambiguous KPI' = [Direct rate]",
+      "\tmeasure 'Virtual rows' = SUMX(ADDCOLUMNS({1}, \"Direct rate\", 7), [Direct rate])",
+      "\tmeasure 'Escaped final' = 'QA''s Measures'[Bracket ]] name]",
+      "\tmeasure 'Unsupported comment' = /* unclosed [Direct rate]",
+    ].join('\n'))
+    const other = readMeasureTable("table Ops\n\tcolumn 'Direct rate'\n\t\tdataType: double")
+    const graph = buildMeasureGraph([source, derived, other])
+    const visuals = new Map([
+      [measureKey("QA's Measures", 'Direct rate'), [{ file: 'direct.json' }]],
+      [measureKey('KPIs', 'Final KPI'), [{ file: 'indirect.json' }]],
+      [measureKey('KPIs', 'Independent'), [{ file: 'unaffected.json' }]],
+    ])
+    const traced = indirectMeasureUses(graph, visuals, "QA's Measures", 'Direct rate')
+    assert.equal(traced.measureCount, 4)
+    assert.equal(traced.visualCount, 1)
+    assert.equal(traced.references[0].file, 'indirect.json')
+    assert.deepEqual(traced.references[0].chain, [
+      { table: "QA's Measures", name: 'Direct rate' }, { table: 'KPIs', name: 'Eligible Rate' },
+      { table: 'KPIs', name: 'Final KPI' },
+    ])
+    assert.equal(traced.analysis.status, 'partial')
+    assert.equal(traced.analysis.ambiguousReferences, 2)
+    assert.equal(traced.analysis.unparsedExpressions, 1)
+    const escaped = indirectMeasureUses(graph, visuals, "QA's Measures", 'Bracket ] name')
+    assert.deepEqual(escaped.measures.map(({ name }) => name), ['Escaped final'])
+    const incomplete = indirectMeasureUses(buildMeasureGraph([source, undefined, derived, other]), visuals,
+      "QA's Measures", 'Direct rate')
+    assert.equal(incomplete.analysis.unparsedTables, 1)
+    assert.equal(incomplete.visualCount, 0)
+    const virtualOnly = buildMeasureGraph([source, derived])
+    assert.ok(!indirectMeasureUses(virtualOnly, visuals, "QA's Measures", 'Direct rate')
+      .measures.some(measure => measure.name === 'Virtual rows'))
+  })
+  await check('template catalog builds all sample reports and runs each advertised CSV example', async () => {
+    const command = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: workDir })).stdout)
+    const list = await command('templates')
+    assert.deepEqual(list.map(({ id }) => id), [
+      'sales-executive', 'budget-variance', 'service-sla', 'error-triage', 'conversion-funnel', 'cohort-retention',
+      'supplier-quality',
+    ])
+    const [sales] = await command('templates', 'sales-executive')
+    assert.deepEqual(sales.fields.map(({ name }) => name), ['Date', 'Region', 'Channel', 'Revenue', 'Target', 'Orders'])
+    assert.equal(sales.csvHeader, 'Date,Region,Channel,Revenue,Target,Orders')
+    assert.deepEqual(sales.input.keyColumns, ['Date', 'Region', 'Channel'])
+    const root = fileURLToPath(new URL('../', import.meta.url))
+    const options = process.env.PBIP_FORGE_TMDL_DIR ? ['--require-tmdl'] : ['--no-validate']
+    const missing = path.join(workDir, 'implicit-demo')
+    await assert.rejects(command('build', '--template', 'sales-executive', '--output', missing), (error) => (
+      error.code === 1 && /demo rows/.test(JSON.parse(error.stdout).error)
+    ))
+    await assert.rejects(fs.access(missing), { code: 'ENOENT' })
+
+    for (const template of list) {
+      const outputDir = path.join(workDir, template.id)
+      const result = await command('build', '--template', template.id, '--sample', '--output', outputDir, '--no-validate')
+      assert.equal(result.ok, true)
+      const inspected = await validateProject(result.project, { requireTmdl: Boolean(process.env.PBIP_FORGE_TMDL_DIR) })
+      assert.equal(inspected.ok, true, JSON.stringify(inspected.errors))
+      assert.equal(inspected.pages, 2)
+      assert.ok(inspected.visuals >= 12)
+      assert.equal(inspected.validation.pbir.status, 'passed')
+      const report = JSON.parse(await fs.readFile(path.join(result.reportDir, 'definition/report.json'), 'utf8'))
+      const themeName = report.themeCollection.customTheme.name
+      const resource = report.resourcePackages.find(item => item.type === 'RegisteredResources').items[0]
+      assert.equal(resource.name, themeName)
+      assert.equal(resource.path, themeName)
+      const theme = JSON.parse(await fs.readFile(path.join(result.reportDir, 'StaticResources/RegisteredResources', themeName), 'utf8'))
+      assert.equal(theme.name, themeName)
+      if (inspected.validation.tmdl.status === 'passed') assert.equal(inspected.validation.bindings.status, 'passed')
+      const directory = path.join(result.reportDir, 'definition', 'pages')
+      const { pageOrder } = JSON.parse(await fs.readFile(path.join(directory, 'pages.json'), 'utf8'))
+      for (const pageId of pageOrder) {
+        const pageDir = path.join(directory, pageId)
+        const page = JSON.parse(await fs.readFile(path.join(pageDir, 'page.json'), 'utf8'))
+        const visuals = await Promise.all((await fs.readdir(path.join(pageDir, 'visuals'))).map(async (id) => (
+          JSON.parse(await fs.readFile(path.join(pageDir, 'visuals', id, 'visual.json'), 'utf8'))
+        )))
+        const positions = visuals.map(({ position }) => position)
+        assert.equal(new Set(positions.map(({ tabOrder }) => tabOrder)).size, positions.length)
+        for (const { visual } of visuals) {
+          if (!visual.query) continue
+          const altText = visual.visualContainerObjects?.general?.[0]?.properties.altText?.expr.Literal.Value
+          assert.match(altText ?? '', /^'.+'$/, `${template.id}: missing alt text on ${visual.visualType}`)
+        }
+        if (template.id === 'cohort-retention' && page.displayName === 'Cohort heatmap') {
+          const range = visuals.find(({ visual }) => visual.visualType === 'slicer'
+            && visual.query.queryState.Values.projections[0].queryRef === 'Cohorts.CohortWeek').visual
+          assert.equal(range.objects.data[0].properties.mode.expr.Literal.Value, "'Between'")
+          const trend = visuals.find(({ visual }) => visual.visualType === 'lineChart').visual
+          assert.deepEqual(trend.query.queryState.Y.projections.map(({ queryRef }) => queryRef),
+            ['Cohorts.Retention Rate', 'Cohorts.Matched Cohort Rate'])
+          assert.ok(visuals.some(({ visual }) => visual.query?.queryState.Data?.projections[0].queryRef
+            === 'Cohorts.Users Observed Through Week 4'))
+          const matrix = visuals.find(({ visual }) => visual.visualType === 'pivotTable').visual
+          const measure = matrix.query.queryState.Values.projections[0].queryRef
+          const shading = matrix.objects.values[0]
+          const fill = shading.properties.backColor.solid.color.expr.FillRule
+          assert.equal(shading.selector.metadata, measure)
+          assert.equal(fill.Input.SelectRef.ExpressionName, measure)
+          const scale = fill.FillRule.linearGradient2
+          assert.deepEqual([scale.min.value.Literal.Value, scale.max.value.Literal.Value], ['0D', '1D'])
+          assert.equal(scale.nullColoringStrategy.strategy.Literal.Value, "'noColor'")
+        }
+        for (const [i, box] of positions.entries()) {
+          assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= page.width && box.y + box.height <= page.height)
+          assert.ok(positions.slice(i + 1).every((other) => (
+            box.x + box.width <= other.x || other.x + other.width <= box.x
+            || box.y + box.height <= other.y || other.y + other.height <= box.y
+          )), `${template.id}: overlapping visuals on ${page.displayName}`)
+        }
+      }
+      assert.ok(template.input.rowGrain.trim() && template.input.notes.trim())
+      assert.ok(template.input.keyColumns.length && template.input.keyColumns.every(key => template.fields.some(field => field.name === key)))
+      await fs.access(path.join(root, template.input.metricCheck))
+      const sample = path.join(root, template.input.batchExample)
+      const data = path.join(root, template.input.csvExample)
+      const manifest = JSON.parse(await fs.readFile(sample, 'utf8'))
+      const lines = (await fs.readFile(data, 'utf8')).trimEnd().split(/\r?\n/)
+      assert.equal(lines[0], template.csvHeader)
+      assert.equal(manifest.templateId, template.id)
+      assert.equal(path.resolve(path.dirname(sample), manifest.variants[0].csv), data)
+      const dry = await command('batch', sample, '--dry-run')
+      assert.ok(dry.ok)
+      const csv = await command('batch', sample, '--output', path.join(workDir, template.id + '-csv'), ...options)
+      assert.ok(csv.ok)
+      assert.equal(csv.variants[0].rows, lines.length - 1)
+      if (process.env.PBIP_FORGE_TMDL_DIR) assert.equal(csv.variants[0].validation.bindings.status, 'passed')
+    }
+
+    const dataFile = path.join(workDir, 'sales-executive-csv', 'imported', 'Sales Executive Review.SemanticModel', 'definition', 'tables', 'Sales.tmdl')
+    const generated = await fs.readFile(dataFile, 'utf8')
+    assert.match(generated, /"Central"/)
+    assert.doesNotMatch(generated, /"North"/)
+  })
+  await check('operational templates reject data that would misstate key metrics', async () => {
+    const dir = path.join(workDir, 'operational-inputs')
+    await fs.mkdir(dir)
+    const output = path.join(dir, 'should-not-exist')
+    const cases = [
+      ['sales-executive', 'Date,Region,Channel,Revenue,Target,Orders', [
+        '2026-01-01,North,Direct,-25,0,0', '2026/1/1,north,DIRECT,50,100,1',
+        '2026-02-01,North,Direct,50,,1', '2026-03-01,North,Direct,10,20,-1',
+      ], [[3, 'Channel'], [4, 'Target'], [5, 'Orders']]],
+      ['budget-variance', 'Period,Department,CostCenter,Budget,Actual', [
+        '2026-01-01,Product,RD,0,-25', '2026-02-01,Product,RD,,5', '2026-02-01,Product,RD,0,',
+        '2026-02-01,Product,,0,5',
+      ], [[3, 'Budget'], [4, 'Actual'], [5, 'CostCenter']]],
+      ['service-sla', 'Date,Queue,Priority,Tickets,SlaMet,ResolutionHours', [
+        '2026-01-01,Support,P1,0,0,0', '2026-02-01,Support,P1,4,5,2',
+        '2026-03-01,Support,P1,0,0,2', '2026-04-01,Support,P1,2,0,',
+      ], [[3, 'SlaMet'], [4, 'ResolutionHours'], [5, 'ResolutionHours']]],
+      ['error-triage', 'Period,Site,System,Window,Requests,FailedRequests', [
+        '2026-01-01,Lab,Relay,baseline,4,0', '2026/1/1,Lab,Gateway,Current,8,0',
+        '2026-02-01,Lab,Gateway,Prior,8,1', '2026-02-01,Lab,Gateway,Current,8,9',
+        '2026-03-01,Lab,New System,Current,8,1',
+      ], [[3, 'Window'], [4, 'Window'], [5, 'FailedRequests']]],
+    ]
+    for (const [templateId, header, rows, expected] of cases) {
+      const csv = path.join(dir, `${templateId}.csv`)
+      const file = path.join(dir, `${templateId}.json`)
+      await fs.writeFile(csv, [header, ...rows].join('\n'))
+      await fs.writeFile(file, JSON.stringify({ id: templateId, templateId, variants: [{ id: 'input', csv }] }))
+      for (const options of [['--dry-run'], ['--output', output]]) {
+        await assert.rejects(exec(process.execPath, [cli, 'batch', file, ...options, '--json']), (error) => {
+          const result = JSON.parse(error.stdout)
+          assert.equal(error.code, 1)
+          assert.equal(result.ok, false)
+          assert.deepEqual(result.variants[0].issues.map(({ line, column }) => [line, column]), expected)
+          assert.ok(result.variants[0].issues.every(({ code }) => code === 'csv-template-row'))
+          return true
+        })
+      }
+    }
+    await assert.rejects(fs.access(output), { code: 'ENOENT' })
+  })
+
+  await check('batch preserves literal M escapes, quotes, tabs and multiline CSV text in the partition', async () => {
+    const root = path.join(workDir, 'escaped text')
+    await fs.mkdir(root)
+    const csv = path.join(root, 'sales.csv')
+    const manifest = path.join(root, 'batch.json')
+    await fs.writeFile(csv, 'Date,Region,Channel,Revenue,Target,Orders\r\n'
+      + '2026-01-01,"North #(lf)\r\nTab\tand ""quotes""",Direct,25,30,1\r\n')
+    await fs.writeFile(manifest, JSON.stringify({
+      id: 'escaped-text', templateId: 'sales-executive', variants: [{ id: 'input', csv: 'sales.csv' }],
+    }))
+    const output = path.join(root, 'output')
+    const { stdout } = await exec(process.execPath, [cli, 'batch', manifest, '--output', output, '--no-validate', '--json'])
+    const { project } = JSON.parse(stdout).variants[0]
+    const table = path.join(path.dirname(project), 'Sales Executive Review.SemanticModel', 'definition', 'tables', 'Sales.tmdl')
+    const text = await fs.readFile(table, 'utf8')
+    assert.ok(text.includes('"North #(#)(lf)#(cr)#(lf)Tab#(tab)and ""quotes"""'))
+    assert.doesNotMatch(text, /North[^\r\n]*\r?\n\s*Tab/)
+  })
+
+  await check('growth template CSV checks funnel order, cohort maturity and duplicate keys', async () => {
+    const command = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: workDir })).stdout)
+    const directory = path.join(workDir, 'growth')
+    await fs.mkdir(directory)
+    const cases = [
+      {
+        id: 'conversion-funnel',
+        header: 'Paid,Activated,SignedUp,Visited,Channel,CohortStart',
+        valid: '1,4,8,10,Test,2026-01-01',
+        invalid: ['1,9,8,10,Test,2026-02-01', '1,4,8,10,test,2026/1/1', '1,4,,10,Test,2026-03-01'],
+        columns: ['Activated', 'Channel', 'SignedUp'],
+        table: 'Funnel',
+      },
+      {
+        id: 'cohort-retention',
+        header: 'CohortWeek,Channel,NewUsers,Week1,Week2,Week3,Week4',
+        valid: '2026-01-05,Test,10,0,2,,',
+        invalid: ['2026-01-12,Test,10,2,,3,', '2026-01-19,Test,10,11,,,', '2026/1/5,test,10,0,2,,'],
+        columns: ['Week3', 'Week1', 'Channel'],
+        table: 'Cohorts',
+      },
+    ]
+    for (const input of cases) {
+      const csv = path.join(directory, input.id + '.csv')
+      const manifest = path.join(directory, input.id + '.json')
+      await fs.writeFile(manifest, JSON.stringify({
+        id: input.id, templateId: input.id, variants: [{ id: 'sample', csv: path.basename(csv) }],
+      }))
+      await fs.writeFile(csv, [input.header, input.valid, ...input.invalid].join('\n'))
+      await assert.rejects(command('batch', manifest, '--dry-run'), error => {
+        const { issues } = JSON.parse(error.stdout).variants[0]
+        assert.deepEqual(issues.map(({ line, code, column }) => [line, code, column]),
+          input.columns.map((column, index) => [index + 3, 'csv-template-row', column]))
+        return true
+      })
+      await fs.writeFile(csv, [input.header, input.valid].join('\n'))
+      const options = process.env.PBIP_FORGE_TMDL_DIR ? ['--require-tmdl'] : ['--no-validate']
+      const result = await command('batch', manifest, '--output', path.join(directory, input.id), ...options)
+      const [variant] = result.variants
+      assert.equal(variant.rows, 1)
+      assert.equal(variant.summary.tables, 2)
+      const model = path.join(variant.project.replace(/\.pbip$/, '.SemanticModel'), 'definition', 'tables', input.table + '.tmdl')
+      const generated = await fs.readFile(model, 'utf8')
+      assert.match(generated, /"Test"/)
+      assert.doesNotMatch(generated, /"Paid Search"/)
+      if (input.id === 'cohort-retention') assert.match(generated, /"Test", 10, 0, 2, null, null/)
+    }
+  })
+  await check('retention events reconcile unsorted history, duplicate events and open weeks', async () => {
+    const events = fileURLToPath(new URL('../examples/retention-events.csv', import.meta.url))
+    const output = path.join(workDir, 'retention events')
+    const args = ['--cohort-from', '2026-02-02', '--observed-before', '2026-03-10']
+    const run = async (file, ...options) => JSON.parse((await exec(process.execPath,
+      [cli, 'retention', file, ...args, ...options, '--json'])).stdout)
+    const dry = await run(events, '--dry-run', '--output', output)
+    assert.equal(dry.eventRows, 11)
+    assert.equal(dry.cohortUsers, 3)
+    assert.equal(dry.cohortRows, 2)
+    assert.equal(dry.ignoredEvents, 1)
+    await assert.rejects(fs.access(output), { code: 'ENOENT' })
+    const strict = process.env.PBIP_FORGE_TMDL_DIR ? ['--require-tmdl'] : []
+    const result = await run(events, '--output', output, ...strict)
+    assert.equal(result.ok, true)
+    if (strict.length) assert.equal(result.validation.bindings.checked, 23)
+    const aggregate = await fs.readFile(result.csv, 'utf8')
+    assert.equal(aggregate, 'CohortWeek,Channel,NewUsers,Week1,Week2,Week3,Week4\n'
+      + '"2026-02-02","Email, Owned",2,1,1,1,0\n"2026-03-02","Organic",1,,,,\n')
+    await fs.access(result.project)
+    await assert.rejects(run(events, '--output', output), error => {
+      assert.match(JSON.parse(error.stdout).error, /Retention output already exists/)
+      return true
+    })
+    assert.equal(await fs.readFile(result.csv, 'utf8'), aggregate)
+
+    const bad = path.join(workDir, 'ambiguous.csv')
+    await fs.writeFile(bad, 'UserId,EventDate,Channel\nprivate-id,2026-02-02,Email\nprivate-id,2026-02-02,Direct\n')
+    const invalidOutput = path.join(workDir, 'rejected retention')
+    await assert.rejects(run(bad, '--output', invalidOutput), error => {
+      assert.equal(JSON.parse(error.stdout).details[0].line, 3)
+      assert.doesNotMatch(error.stdout, /private-id/)
+      return true
+    })
+    await assert.rejects(fs.access(invalidOutput), { code: 'ENOENT' })
+  })
+  await check('retention maps event export columns and preserves cohort output and source diagnostics', async () => {
+    const folder = path.join(workDir, 'mapped retention')
+    await fs.mkdir(folder)
+    const file = name => path.join(folder, name)
+    const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: folder })).stdout)
+    const options = ['--cohort-from', '2026-02-02', '--observed-before', '2026-02-23']
+    const header = 'Memo;客户编号;获客渠道;活动日\r\n'
+    await fs.writeFile(file('map.json'), '\uFEFF' + JSON.stringify({ UserId: '客户编号', Channel: '获客渠道', EventDate: '活动日' }))
+    await fs.writeFile(file('standard.csv'), 'UserId,EventDate,Channel\nuser-a,2026-02-02,"Email, Owned"\nuser-a,2026-02-09,"Email, Owned"\n')
+    await fs.writeFile(file('export.csv'), '\uFEFF' + header
+      + '"synthetic\r\nunused memo";user-a;Email, Owned;2026-02-02\r\nignored;user-a;Email, Owned;2026-02-09\r\n')
+    const mapped = ['--column-map', 'map.json', ...options]
+    const strict = process.env.PBIP_FORGE_TMDL_DIR ? ['--require-tmdl'] : []
+    const dry = await run('retention', 'export.csv', ...mapped, '--dry-run')
+    assert.deepEqual(dry.ignoredHeaders, ['Memo'])
+    assert.deepEqual(dry.columns.map(column => column.sourceColumn), ['客户编号', '活动日', '获客渠道'])
+    assert.equal(dry.cohortUsers, 1)
+    const baseline = await run('retention', 'standard.csv', ...options, '--output', 'standard', ...strict)
+    const exported = await run('retention', 'export.csv', ...mapped, '--output', 'mapped', ...strict)
+    assert.deepEqual(await fs.readFile(exported.csv), await fs.readFile(baseline.csv))
+    const diff = await run('compare-output', 'standard', 'mapped', '--expect-data-only')
+    assert.equal(diff.inputs.length, 1)
+    assert.deepEqual(diff.files, [])
+    await fs.writeFile(file('invalid.csv'), header + '"synthetic\r\nunused memo";protected-user;Direct;2026-02-02\r\nignored;protected-user;Direct;2026-02-30\r\n')
+    await assert.rejects(run('retention', 'invalid.csv', ...mapped, '--output', 'must-not-write'), error => {
+      const [issue] = JSON.parse(error.stdout).details
+      assert.equal(issue.line, 4)
+      assert.equal(issue.column, 'EventDate')
+      assert.equal(issue.sourceColumn, '活动日')
+      assert.doesNotMatch(error.stdout, /protected-user|unused memo/)
+      return true
+    })
+    await fs.writeFile(file('duplicate.csv'), 'Memo;客户编号;客户编号;获客渠道;活动日\nignored;user-b;user-c;Direct;2026-02-02\n')
+    await assert.rejects(run('retention', 'duplicate.csv', ...mapped, '--output', 'must-not-write'), error => {
+      assert.equal(JSON.parse(error.stdout).details[0].code, 'csv-map-ambiguous-source')
+      return true
+    })
+    await assert.rejects(fs.access(file('must-not-write')), { code: 'ENOENT' })
+  })
+  await check('delivery receipts travel and detect a valid measure swap, deletion and extra file', async () => {
+    const events = fileURLToPath(new URL('../examples/retention-events.csv', import.meta.url))
+    const output = path.join(workDir, 'release baseline')
+    const copy = path.join(workDir, 'portable 交付')
+    const command = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'])).stdout)
+    const result = await command('retention', events, '--cohort-from', '2026-02-02',
+      '--observed-before', '2026-03-10', '--output', output)
+    const receipt = JSON.parse(await fs.readFile(result.receipt, 'utf8'))
+    assert.deepEqual(receipt.inputs, [{ id: 'events', sha256: createHash('sha256').update(await fs.readFile(events)).digest('hex') }])
+    assert.ok(receipt.files.some(({ path }) => path === 'reports/build-receipt.json'))
+    await fs.cp(output, copy, { recursive: true })
+    assert.equal((await command('verify-output', copy)).ok, true)
+
+    const project = path.join(copy, path.relative(output, result.project))
+    const report = project.replace(/\.pbip$/, '.Report')
+    const card = Object.entries(await treeBytes(report)).find(([name, data]) =>
+      name.endsWith('visual.json') && data.includes('Cohorts.Users Observed Through Week 4'))
+    const visual = path.join(report, card[0])
+    await fs.writeFile(visual, card[1].toString('utf8').replaceAll('Users Observed Through Week 4', 'New Users'))
+    const structural = await command('validate', project)
+    assert.equal(structural.ok, true)
+    await fs.unlink(path.join(copy, 'cohorts.csv'))
+    await fs.writeFile(path.join(copy, 'extra.txt'), 'extra')
+    await assert.rejects(command('verify-output', copy), error => {
+      const relative = path.relative(copy, visual).split(path.sep).join('/')
+      const issues = JSON.parse(error.stdout).issues
+      assert.deepEqual(issues.map(item => [item.code, item.path]), [
+        ['missing', 'cohorts.csv'], ['added', 'extra.txt'], ['modified', relative],
+      ])
+      return true
+    })
+    assert.equal((await command('verify-output', output)).ok, true)
+    receipt.files[0].path = '../cohorts.csv'
+    await fs.writeFile(path.join(copy, 'build-receipt.json'), JSON.stringify(receipt))
+    await assert.rejects(command('verify-output', copy), error => {
+      assert.match(JSON.parse(error.stdout).error, /invalid or duplicate file entry/)
+      return true
+    })
+  })
+  await check('checks all PBIR pages and pinpoints invalid geometry and heatmap references', async () => {
+    const output = path.join(workDir, 'PBIR defects')
+    const build = await exec(process.execPath, [cli, 'build', '--template', 'cohort-retention',
+      '--sample', '--output', output, '--no-validate', '--json'])
+    const { project, reportDir } = JSON.parse(build.stdout)
+    const report = JSON.parse(await fs.readFile(path.join(reportDir, 'definition/report.json'), 'utf8'))
+    const themeFile = path.join(reportDir, 'StaticResources/RegisteredResources', report.themeCollection.customTheme.name)
+    const theme = await fs.readFile(themeFile, 'utf8')
+    await fs.writeFile(themeFile, JSON.stringify({ ...JSON.parse(theme), name: 'Stale theme name' }))
+    const themeFailure = await validateProject(project)
+    assert.equal(themeFailure.validation.pbir.issues[0].code, 'theme-name-mismatch')
+    await fs.writeFile(themeFile, theme)
+    const index = path.join(reportDir, 'definition/pages/pages.json')
+    const pages = JSON.parse(await fs.readFile(index, 'utf8'))
+    const { pageOrder, ...unordered } = pages
+    await fs.writeFile(index, JSON.stringify(unordered))
+    const clean = await validateProject(project)
+    assert.equal(clean.ok, true)
+    assert.equal(clean.pages, pageOrder.length)
+
+    await fs.writeFile(index, JSON.stringify({ ...pages, pageOrder: [pageOrder[0], pageOrder[0]] }))
+    const duplicate = await validateProject(project)
+    assert.equal(duplicate.ok, false)
+    assert.equal(duplicate.validation.pbir.issues[0].code, 'duplicate-page')
+    assert.equal(duplicate.pages, pageOrder.length)
+
+    // The heatmap page still loads and must be checked even when it is absent from pageOrder.
+    await fs.writeFile(index, JSON.stringify({ ...pages, pageOrder: [pageOrder[1]], activePageName: 'missingPage' }))
+    const matrix = Object.entries(await treeBytes(reportDir)).find(([name, bytes]) =>
+      name.endsWith('visual.json') && bytes.includes('linearGradient2'))
+    const visual = JSON.parse(matrix[1])
+    const expr = visual.visual.objects.values[0].properties.backColor.solid.color.expr
+    expr.FillRule.Input.SelectRef.ExpressionName = 'Cohorts.Removed Target'
+    visual.position.width = 'wide'
+    visual.name = 'wrongName'
+    await fs.writeFile(path.join(reportDir, matrix[0]), JSON.stringify(visual))
+    const result = await validateProject(project)
+    assert.equal(result.ok, false)
+    assert.equal(result.pages, pageOrder.length)
+    assert.deepEqual(result.validation.pbir.issues.map(({ code }) => code), [
+      'missing-active-page', 'visual-name-mismatch', 'invalid-visual-position', 'missing-format-selection',
+    ])
+    const reference = result.validation.pbir.issues.at(-1)
+    assert.equal(reference.file, matrix[0].split(path.sep).join('/'))
+    assert.match(reference.pointer, /SelectRef\/ExpressionName$/)
+  })
+  await check('supplier quality preflight preserves unknown observations and rejects invalid counts', async () => {
+    const root = path.join(workDir, 'supplier input')
+    await fs.mkdir(root)
+    const csv = path.join(root, 'quality.csv')
+    const manifest = path.join(root, 'quality.json')
+    await fs.writeFile(manifest, JSON.stringify({
+      id: 'supplier-check', templateId: 'supplier-quality', variants: [{ id: 'example', csv: 'quality.csv' }],
+    }))
+    await fs.writeFile(csv, [
+      'Period,Supplier,Plant,Defects,ObservedUnits,DowntimeMinutes',
+      '2026-01-01,First Supplier,North,5,,0',
+      '2026-02-01,First Supplier,North,3,10,',
+      '2026-03-01,First Supplier,North,-1,10,0',
+      '2026-04-01,First Supplier,North,2,0,0',
+      '2026-05-01,First Supplier,North,0,10,-0.5',
+      '2026/1/1,first supplier,north,1,,',
+    ].join('\n'))
+    await assert.rejects(exec(process.execPath, [cli, 'batch', manifest, '--dry-run', '--json']), error => {
+      const issues = JSON.parse(error.stdout).variants[0].issues
+      assert.deepEqual(issues.map(({ line, code, column }) => [line, code, column]), [
+        [4, 'csv-template-row', 'Defects'], [5, 'csv-template-row', 'ObservedUnits'],
+        [6, 'csv-template-row', 'DowntimeMinutes'], [7, 'csv-template-row', 'Plant'],
+      ])
+      return true
+    })
+    const generated = await fs.readFile(path.join(workDir, 'supplier-quality-csv/imported/Supplier Quality Review.SemanticModel/definition/tables/Quality.tmdl'), 'utf8')
+    assert.match(generated, /COALESCE\(COUNT\('Quality'\[DowntimeMinutes\]\), 0\)/)
+    assert.match(generated, /"Forge Components", "River", 4, null, 0/)
+    assert.match(generated, /"Mill Components", "Hill", 18, 4200, null/)
   })
 } finally {
   await fs.rm(workDir, { recursive: true, force: true }).catch(() => {})

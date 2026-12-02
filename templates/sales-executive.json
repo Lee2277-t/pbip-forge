@@ -1,0 +1,113 @@
+{
+  "description": "Review the revenue trend against plan, then investigate gaps by region and channel.",
+  "table": "Sales",
+  "input": {
+    "rowGrain": "One date or period start, region and sales channel.",
+    "notes": "Report revenue and its target at the same grain and in the same currency. Orders are counts.",
+    "csvExample": "examples/sales-template-data.csv",
+    "batchExample": "examples/sales-template-batch.json"
+  },
+  "spec": {
+    "name": "Sales Executive Review",
+    "theme": {
+      "name": "Sales Review",
+      "dataColors": ["#087367", "#9A4A13", "#315887", "#734A74"],
+      "background": "#F1F7F5",
+      "foreground": "#172E2A",
+      "tableAccent": "#075F54",
+      "visualStyles": {
+        "page": { "*": { "background": [{ "color": { "solid": { "color": "#F1F7F5" } }, "transparency": 0 }] } },
+        "*": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#FFFFFF" } }, "transparency": 0 }], "title": [{ "fontFamily": "Segoe UI", "fontSize": 13, "fontColor": { "solid": { "color": "#172E2A" } }, "bold": true, "heading": "Heading2" }] } },
+        "textbox": { "*": { "background": [{ "show": false }] } },
+        "cardVisual": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#E2F1EB" } }, "transparency": 0 }], "value": [{ "fontFamily": "Segoe UI", "fontSize": 30, "fontColor": { "solid": { "color": "#075F54" } }, "bold": true }], "label": [{ "show": false }], "layout": [{ "backgroundShow": false }] } },
+        "lineChart": { "*": { "lineStyles": [{ "showMarker": true }] } },
+        "pivotTable": { "*": { "columnHeaders": [{ "backColor": { "solid": { "color": "#F1F7F5" } }, "fontColor": { "solid": { "color": "#172E2A" } }, "bold": true, "wordWrap": true }], "rowHeaders": [{ "fontColor": { "solid": { "color": "#172E2A" } }, "showExpandCollapseButtons": true }], "values": [{ "backColorPrimary": { "solid": { "color": "#FFFFFF" } }, "backColorSecondary": { "solid": { "color": "#F4F7F8" } }, "fontColor": { "solid": { "color": "#172E2A" } } }], "grid": [{ "rowPadding": 8, "gridVertical": false }] } }
+      }
+    },
+    "model": {
+      "tables": [{
+        "name": "Sales",
+        "columns": [
+          { "name": "Date", "type": "date" },
+          { "name": "Region", "type": "string" },
+          { "name": "Channel", "type": "string" },
+          { "name": "Revenue", "type": "double", "format": "#,##0.00", "description": "Revenue for this date, region and channel in a single reporting currency." },
+          { "name": "Target", "type": "double", "format": "#,##0.00", "description": "Target for the same date, region and channel. Use the revenue currency." },
+          { "name": "Orders", "type": "int64", "description": "Order count for this row, used to weight revenue per order." }
+        ],
+        "rows": [
+          ["2026-01-01", "North", "Direct", 16961, 18500, 43], ["2026-01-01", "North", "Partner", 12190, 13000, 39],
+          ["2026-01-01", "North", "Online", 9249, 9600, 53], ["2026-01-01", "West", "Direct", 19663, 20290, 51],
+          ["2026-01-01", "West", "Partner", 14460, 14790, 48], ["2026-01-01", "West", "Online", 11247, 11390, 65],
+          ["2026-01-01", "South", "Direct", 23106, 22080, 61], ["2026-01-01", "South", "Partner", 17120, 16580, 57],
+          ["2026-01-01", "South", "Online", 13414, 13180, 79], ["2026-01-01", "East", "Direct", 23528, 23870, 63],
+          ["2026-01-01", "East", "Partner", 18190, 18370, 62], ["2026-01-01", "East", "Online", 14892, 14970, 88],
+          ["2026-02-01", "North", "Direct", 17954, 18980, 47], ["2026-02-01", "North", "Partner", 12940, 13480, 43],
+          ["2026-02-01", "North", "Online", 9846, 10080, 57], ["2026-02-01", "West", "Direct", 19345, 20770, 52],
+          ["2026-02-01", "West", "Partner", 14520, 15270, 49], ["2026-02-01", "West", "Online", 11545, 11870, 68],
+          ["2026-02-01", "South", "Direct", 24384, 22560, 66], ["2026-02-01", "South", "Partner", 18020, 17060, 61],
+          ["2026-02-01", "South", "Online", 14076, 13660, 83], ["2026-02-01", "East", "Direct", 25062, 24350, 68],
+          ["2026-02-01", "East", "Partner", 19225, 18850, 66], ["2026-02-01", "East", "Online", 15613, 15450, 93],
+          ["2026-03-01", "North", "Direct", 19973, 19460, 53], ["2026-03-01", "North", "Partner", 14230, 13960, 48],
+          ["2026-03-01", "North", "Online", 10677, 10560, 63], ["2026-03-01", "West", "Direct", 22276, 21250, 60],
+          ["2026-03-01", "West", "Partner", 16290, 15750, 56], ["2026-03-01", "West", "Online", 12584, 12350, 75],
+          ["2026-03-01", "South", "Direct", 24465, 23040, 67], ["2026-03-01", "South", "Partner", 18290, 17540, 63],
+          ["2026-03-01", "South", "Online", 14465, 14140, 87], ["2026-03-01", "East", "Direct", 24403, 24830, 68],
+          ["2026-03-01", "East", "Partner", 19105, 19330, 67], ["2026-03-01", "East", "Online", 15833, 15930, 95],
+          ["2026-04-01", "North", "Direct", 22277, 19940, 57], ["2026-04-01", "North", "Partner", 15670, 14440, 51],
+          ["2026-04-01", "North", "Online", 11573, 11040, 66], ["2026-04-01", "West", "Direct", 19792, 21730, 52],
+          ["2026-04-01", "West", "Partner", 15210, 16230, 50], ["2026-04-01", "West", "Online", 12388, 12830, 72],
+          ["2026-04-01", "South", "Direct", 22323, 23520, 59], ["2026-04-01", "South", "Partner", 17390, 18020, 58],
+          ["2026-04-01", "South", "Online", 14347, 14620, 84], ["2026-04-01", "East", "Direct", 25880, 25310, 69],
+          ["2026-04-01", "East", "Partner", 20110, 19810, 68], ["2026-04-01", "East", "Online", 16540, 16410, 98],
+          ["2026-05-01", "North", "Direct", 23498, 20420, 61], ["2026-05-01", "North", "Partner", 16540, 14920, 54],
+          ["2026-05-01", "North", "Online", 12222, 11520, 71], ["2026-05-01", "West", "Direct", 22637, 22210, 60],
+          ["2026-05-01", "West", "Partner", 16935, 16710, 57], ["2026-05-01", "West", "Online", 13408, 13310, 79],
+          ["2026-05-01", "South", "Direct", 25767, 24000, 69], ["2026-05-01", "South", "Partner", 19430, 18500, 66],
+          ["2026-05-01", "South", "Online", 15503, 15100, 92], ["2026-05-01", "East", "Direct", 25391, 25790, 69],
+          ["2026-05-01", "East", "Partner", 20080, 20290, 69], ["2026-05-01", "East", "Online", 16799, 16890, 100],
+          ["2026-06-01", "North", "Direct", 24776, 20900, 66], ["2026-06-01", "North", "Partner", 17440, 15400, 58],
+          ["2026-06-01", "North", "Online", 12884, 12000, 76], ["2026-06-01", "West", "Direct", 21949, 22690, 59],
+          ["2026-06-01", "West", "Partner", 16800, 17190, 57], ["2026-06-01", "West", "Online", 13621, 13790, 81],
+          ["2026-06-01", "South", "Direct", 26161, 24480, 71], ["2026-06-01", "South", "Partner", 19865, 18980, 68],
+          ["2026-06-01", "South", "Online", 15964, 15580, 95], ["2026-06-01", "East", "Direct", 26298, 26270, 72],
+          ["2026-06-01", "East", "Partner", 20785, 20770, 72], ["2026-06-01", "East", "Online", 17377, 17370, 104]
+        ],
+        "measures": [
+          { "name": "Total Revenue", "expression": "SUM('Sales'[Revenue])", "format": "#,##0.00" },
+          { "name": "Total Target", "expression": "SUM('Sales'[Target])", "format": "#,##0.00" },
+          { "name": "Target Attainment", "expression": "DIVIDE([Total Revenue], [Total Target])", "format": "0.0%" },
+          { "name": "Total Orders", "expression": "SUM('Sales'[Orders])", "format": "#,##0" },
+          { "name": "Revenue per Order", "expression": "DIVIDE([Total Revenue], [Total Orders])", "format": "#,##0.00" },
+          { "name": "Revenue Gap", "expression": "[Total Revenue] - [Total Target]", "format": "+#,##0;-#,##0;0" }
+        ]
+      }]
+    },
+    "pages": [
+      {
+        "title": "Sales against plan", "displayName": "Executive summary", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Sales against plan", "fontFamily": "Segoe UI", "color": "#172E2A", "fontSize": 32, "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Compare revenue with plan over time, then see which regions account for the gap.", "color": "#172E2A", "fontSize": 12, "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "line", "title": "Actual revenue and target", "category": "Sales[Date]", "values": ["Sales[Total Revenue]", "Sales[Total Target]"], "altText": "Chronological lines compare total revenue with the target in the reporting currency.", "sort": { "field": "Sales[Date]", "direction": "asc" }, "legend": true, "x": 32, "y": 122, "width": 866, "height": 319 },
+          { "type": "card", "title": "Target attainment", "values": ["Sales[Target Attainment]"], "altText": "Total revenue divided by total target. 100 percent meets plan.", "x": 922, "y": 122, "width": 326, "height": 97 },
+          { "type": "card", "title": "Revenue gap vs plan", "values": ["Sales[Revenue Gap]"], "altText": "Total revenue minus target. A positive gap is above plan.", "x": 922, "y": 233, "width": 326, "height": 97 },
+          { "type": "card", "title": "Total revenue", "values": ["Sales[Total Revenue]"], "altText": "Sum of actual revenue in the reporting currency.", "x": 922, "y": 344, "width": 326, "height": 97 },
+          { "type": "bar", "title": "Contribution to the revenue gap by region", "category": "Sales[Region]", "values": ["Sales[Revenue Gap]"], "altText": "Ranked signed differences show which regions added to or reduced the total revenue gap.", "sort": "desc", "dataLabels": true, "x": 32, "y": 461, "width": 1216, "height": 227 }
+        ]
+      },
+      {
+        "title": "Revenue by region and channel", "displayName": "Sales breakdown", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Revenue by region and channel", "fontFamily": "Segoe UI", "color": "#172E2A", "fontSize": 32, "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Filter to a region or channel to compare revenue gaps and order economics.", "color": "#172E2A", "fontSize": 12, "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Region", "field": "Sales[Region]", "slicerMode": "Dropdown", "altText": "Limit the page to selected sales regions.", "x": 32, "y": 122, "width": 224, "height": 102 },
+          { "type": "slicer", "title": "Channel", "field": "Sales[Channel]", "slicerMode": "Dropdown", "altText": "Limit the page to selected sales channels.", "x": 32, "y": 242, "width": 224, "height": 102 },
+          { "type": "card", "title": "Total orders", "values": ["Sales[Total Orders]"], "altText": "Order volume for the selected region and channel.", "x": 32, "y": 362, "width": 224, "height": 114 },
+          { "type": "matrix", "title": "Revenue, plan and signed gap", "rows": ["Sales[Region]", "Sales[Channel]"], "values": ["Sales[Total Revenue]", "Sales[Total Target]", "Sales[Revenue Gap]", "Sales[Total Orders]"], "altText": "Expand a region to compare its channels. The gap is revenue minus target.", "x": 280, "y": 122, "width": 968, "height": 340 },
+          { "type": "bar", "title": "Revenue per order by channel", "category": "Sales[Channel]", "values": ["Sales[Revenue per Order]"], "altText": "Compares total revenue divided by order count for each visible channel.", "sort": "desc", "dataLabels": true, "x": 280, "y": 482, "width": 968, "height": 206 }
+        ]
+      }
+    ]
+  }
+}

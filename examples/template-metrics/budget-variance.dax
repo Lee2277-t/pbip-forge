@@ -1,0 +1,12 @@
+// Run against the project built from this template's batchExample.
+EVALUATE
+ADDCOLUMNS(
+    UNION(
+        ROW("Metric", "Planned cost", "Actual", [Planned Cost], "Expected", 149250),
+        ROW("Metric", "Actual cost", "Actual", [Actual Cost], "Expected", 152350),
+        ROW("Metric", "Variance", "Actual", [Variance Percent], "Expected", 3100.0 / 149250),
+        ROW("Metric", "Operations under budget", "Actual", CALCULATE([Over Budget], 'Costs'[Department] = "Operations"), "Expected", -2500)
+    ),
+    "Pass", IF(ISBLANK([Expected]), ISBLANK([Actual]), NOT ISBLANK([Actual]) && ABS([Actual] - [Expected]) < 0.000001)
+)
+ORDER BY [Metric]

@@ -1,0 +1,5 @@
+{
+  "id": "cohort-retention-example",
+  "templateId": "cohort-retention",
+  "variants": [{ "id": "imported", "csv": "cohort-retention.csv" }]
+}

@@ -1,12 +1,18 @@
 #!/usr/bin/env node
-import { cp, mkdir, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildProject, ForgeError } from '../src/forge.mjs'
+import { buildBatch } from '../src/batch.mjs'
 import { HELP } from '../src/help.mjs'
 import { validateProject } from '../src/inspect.mjs'
 import { openInPowerBi, validateTmdl } from '../src/desktop.mjs'
+import { creationInput, templateCatalog } from '../src/templates.mjs'
+import { buildRetention } from '../src/retention.mjs'
+import { compareOutput, verifyOutput } from '../src/receipt.mjs'
+import { renderReviewMarkdown } from '../src/review-markdown.mjs'
+import { VERSION } from '../src/version.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
@@ -14,14 +20,24 @@ const serverPath = path.join(root, 'mcp', 'server.mjs')
 const nodePath = process.execPath
 
 function usage() {
-  return `pbip-forge 1.0.1
+  return `pbip-forge ${VERSION}
 
 Create complete Power BI projects (.pbip) directly.
 
 Usage:
   pbip-forge build <spec.json> [options]
   pbip-forge build --spec '<json>' [options]
-  pbip-forge validate <project.pbip>
+  pbip-forge build --template <id> --sample --output <dir>
+  pbip-forge templates [id] [--json]
+  pbip-forge batch <manifest.json> --output <new-dir> [--require-tmdl] [--json]
+  pbip-forge batch <manifest.json> --dry-run [--json]
+  pbip-forge retention <events.csv> --cohort-from <Monday> --observed-before <date> --output <new-dir> [--require-tmdl] [--json]
+  pbip-forge retention <events.csv> --cohort-from <Monday> --observed-before <date> --dry-run [--json]
+              Add --column-map <json-file> to select fields in an event export.
+  pbip-forge validate <project.pbip> [--require-tmdl]
+  pbip-forge verify-output <generated-dir> [--json]
+  pbip-forge compare-output <baseline-dir> <candidate-dir> [--expect-data-only] [--json | --markdown]
+              [--max-removed-row-percent <number>] [--row-keys <json-file>] [--max-removed-key-percent <number>]
   pbip-forge open <project.pbip>
   pbip-forge config <client>
   pbip-forge install [--target <dir>]
@@ -50,7 +66,8 @@ function parseArgs(argv) {
       continue
     }
     const key = token.replace(/^-+/, '')
-    if (key === 'overwrite' || key === 'open' || key === 'headless' || key === 'json' || key === 'help') {
+    if (key === 'overwrite' || key === 'open' || key === 'headless' || key === 'json' || key === 'help' || key === 'version'
+      || key === 'dry-run' || key === 'require-tmdl' || key === 'sample' || key === 'expect-data-only' || key === 'markdown') {
       args.flags[key] = true
       continue
     }
@@ -58,15 +75,15 @@ function parseArgs(argv) {
       args.flags.validate = false
       continue
     }
-    if (key === 'spec' || key === 'output' || key === 'target' || key === 'client') {
-      args.flags[key] = argv[++i]
+    if (key === 'spec' || key === 'specPath' || key === 'output' || key === 'o' || key === 'target' || key === 'client' || key === 'template'
+      || key === 'cohort-from' || key === 'observed-before' || key === 'max-removed-row-percent'
+      || key === 'row-keys' || key === 'max-removed-key-percent' || key === 'column-map') {
+      const value = argv[++i]
+      if (value === undefined || value.startsWith('--')) throw new ForgeError(`Provide a value for ${token}`)
+      args.flags[key === 'o' ? 'output' : key] = value
       continue
     }
-    if (key === 'o') {
-      args.flags.output = argv[++i]
-      continue
-    }
-    args.flags[key] = argv[++i] ?? true
+    throw new ForgeError(`Unknown option: ${token}`)
   }
   return args
 }
@@ -91,6 +108,34 @@ function jsonOrText(result, flags) {
     console.error(`Build failed${result.error ? `: ${result.error}` : ''}`)
     if (result.project) console.error(`  project: ${result.project}`)
     for (const warning of result.warnings ?? []) console.error(`  warning: ${warning}`)
+  }
+}
+
+function printBatch(result, flags) {
+  if (flags.json) {
+    console.log(JSON.stringify(result, null, 2))
+    return
+  }
+  if (result.dryRun || !result.ok) {
+    const print = result.ok ? console.log : console.error
+    print(result.ok ? 'Batch CSV preflight passed' : 'Batch CSV preflight failed')
+    for (const variant of result.variants) {
+      print(`  ${variant.id}: ${variant.rows} data rows, ${variant.issueCount} issues`)
+      if (variant.columns) print(`    ${variant.columns.length} selected columns, ${variant.ignoredHeaders.length} ignored headers`)
+      for (const issue of variant.issues) {
+        const source = issue.sourceColumn && issue.sourceColumn !== issue.column ? ` (source ${JSON.stringify(issue.sourceColumn)})` : ''
+        const location = issue.line ? `line ${issue.line}${issue.column ? `, ${issue.column}` : ''}${source}: ` : ''
+        print(`    ${location}${issue.message}`)
+      }
+      const omitted = variant.issueCount - variant.issues.length
+      if (omitted) print(`    ${omitted} additional issues`)
+    }
+    return
+  }
+  console.log(`Created ${result.variants.length} projects in ${result.outputDir}`)
+  for (const variant of result.variants) {
+    console.log(`  ${variant.id}: ${variant.project} (TMDL: ${variant.validation.tmdl.status})`)
+    for (const warning of variant.warnings) console.log(`    warning: ${warning}`)
   }
 }
 
@@ -125,7 +170,7 @@ async function install(targetArg) {
   await mkdir(target, { recursive: true })
   for (const entry of [
     'index.js', 'src', 'bin', 'mcp', 'locale', 'docs', 'platforms', 'skills',
-    'examples', 'icon.svg', 'package.json', 'cordis.patch.yml', 'README.md',
+    'examples', 'templates', 'tools', 'icon.svg', 'package.json', 'cordis.patch.yml', 'README.md',
     'AGENTS.md', 'CHANGELOG.md', 'LICENSE',
   ]) {
     await cp(path.join(root, entry), path.join(target, entry), { recursive: true, force: true })
@@ -153,26 +198,63 @@ async function main() {
   const args = parseArgs(process.argv.slice(2))
   const command = args._[0] ?? 'help'
 
+  if (args.flags.version || command === 'version') {
+    console.log(VERSION)
+    return
+  }
   if (command === 'help' || args.flags.help) {
     console.log(HELP)
     return
   }
-  if (command === 'version' || command === '--version') {
-    console.log('1.0.1')
+  if (args.flags['dry-run'] && command !== 'batch' && command !== 'retention') {
+    throw new ForgeError('--dry-run is supported by the batch command and retention')
+  }
+  if (args.flags['require-tmdl'] && !['batch', 'retention', 'validate'].includes(command)) {
+    throw new ForgeError('--require-tmdl is supported by batch, retention and validate')
+  }
+  if (args.flags['require-tmdl'] && args.flags.validate === false) throw new ForgeError('--require-tmdl cannot be combined with --no-validate')
+  if (args.flags['expect-data-only'] && command !== 'compare-output') throw new ForgeError('--expect-data-only is supported by compare-output')
+  if (args.flags['column-map'] !== undefined && command !== 'retention') throw new ForgeError('--column-map is supported by retention')
+  for (const flag of ['max-removed-row-percent', 'row-keys', 'max-removed-key-percent', 'markdown']) {
+    if (args.flags[flag] !== undefined && command !== 'compare-output') throw new ForgeError(`--${flag} is supported by compare-output`)
+  }
+  if (command === 'templates') {
+    try {
+      const templates = await templateCatalog(args._[1])
+      if (args.flags.json) console.log(JSON.stringify(templates, null, 2))
+      else for (const template of templates) {
+        console.log(`${template.id} — ${template.name}`)
+        console.log(`  ${template.description}`)
+        if (args._[1]) {
+          console.log(`  Pages: ${template.pages.join(', ')}`)
+          console.log(`  CSV header: ${template.csvHeader}`)
+          console.log(`  Fields: ${template.fields.map((field) => `${field.name} (${field.type})`).join(', ')}`)
+          console.log(`  One row: ${template.input.rowGrain}`)
+          console.log(`  Input notes: ${template.input.notes}`)
+          console.log(`  Example CSV: ${template.input.csvExample}`)
+          console.log(`  Example batch: ${template.input.batchExample}`)
+        }
+      }
+    } catch (error) {
+      jsonOrText({ ok: false, error: error.message }, args.flags)
+      process.exitCode = 1
+    }
     return
   }
   if (command === 'build') {
     if (args.flags.headless) process.env.PBIP_FORGE_HEADLESS = '1'
     const specPath = args._[1] ?? args.flags.specPath
     const spec = args.flags.spec
-    if (!spec && !specPath) {
+    if (!spec && !specPath && !args.flags.template) {
       console.error('Provide a spec file path or --spec JSON. Run "pbip-forge help".')
       process.exitCode = 2
       return
     }
     try {
+      if (args.flags.template && !args.flags.output) throw new ForgeError('Provide --output for the template sample')
+      const input = await creationInput({ spec, specPath, templateId: args.flags.template, sample: args.flags.sample })
       const result = await buildProject(
-        { specPath, spec },
+        input,
         {
           outputDir: args.flags.output,
           overwrite: args.flags.overwrite === true,
@@ -190,6 +272,51 @@ async function main() {
     }
     return
   }
+  if (command === 'batch') {
+    try {
+      if (args.flags.open || args.flags.overwrite) throw new ForgeError('Batch uses a new output directory and runs without opening Power BI Desktop')
+      const result = await buildBatch(args._[1], {
+        outputDir: args.flags.output, validate: args.flags.validate, dryRun: args.flags['dry-run'],
+        requireTmdl: args.flags['require-tmdl'],
+      })
+      printBatch(result, args.flags)
+      if (!result.ok) process.exitCode = 1
+    } catch (error) {
+      jsonOrText({ ok: false, error: error.message, details: error.details ?? [] }, args.flags)
+      process.exitCode = 1
+    }
+    return
+  }
+  if (command === 'retention') {
+    try {
+      if (args.flags.open || args.flags.overwrite || args.flags.validate === false) {
+        throw new ForgeError('Retention uses a new output directory and does not accept --open, --overwrite or --no-validate')
+      }
+      let columnMap
+      if (args.flags['column-map'] !== undefined) {
+        try {
+          columnMap = JSON.parse((await readFile(args.flags['column-map'], 'utf8')).replace(/^\uFEFF/, ''))
+        } catch (error) {
+          throw new ForgeError(`Could not read column map: ${error.message}`)
+        }
+      }
+      const result = await buildRetention({
+        eventsPath: args._[1], cohortFrom: args.flags['cohort-from'], observedBefore: args.flags['observed-before'],
+        outputDir: args.flags.output, dryRun: args.flags['dry-run'], requireTmdl: args.flags['require-tmdl'], columnMap,
+      })
+      if (args.flags.json) console.log(JSON.stringify(result, null, 2))
+      else {
+        console.log(`${result.eventRows} events · ${result.cohortUsers} cohort users · ${result.cohortRows} aggregate rows`)
+        if (result.columns) console.log(`  ${result.columns.length} selected columns, ${result.ignoredHeaders.length} ignored headers`)
+        if (result.ignoredEvents) console.log(`  ignored on or after cutoff: ${result.ignoredEvents}`)
+        if (result.project) console.log(`  project: ${result.project}\n  CSV: ${result.csv}\n  batch: ${result.manifest}`)
+      }
+    } catch (error) {
+      jsonOrText({ ok: false, error: error.message, details: error.details ?? [] }, args.flags)
+      process.exitCode = 1
+    }
+    return
+  }
   if (command === 'validate') {
     const target = args._[1]
     if (!target) {
@@ -198,12 +325,14 @@ async function main() {
       return
     }
     try {
-      const result = await validateProject(target)
+      const result = await validateProject(target, { requireTmdl: args.flags['require-tmdl'] })
       if (args.flags.json) console.log(JSON.stringify(result, null, 2))
       else {
         console.log(result.ok ? `Valid: ${result.project}` : `Invalid: ${result.project}`)
         console.log(`  pages=${result.pages} visuals=${result.visuals}`)
         console.log(`  TMDL: ${result.validation.tmdl.status}${result.validation.tmdl.reason ? ` — ${result.validation.tmdl.reason}` : ''}`)
+        const bindings = result.validation.bindings
+        console.log(`  Field bindings: ${bindings.status} (${bindings.checked} checked)${bindings.reason ? ` — ${bindings.reason}` : ''}`)
         for (const error of result.errors) console.error(`  error: ${error}`)
         for (const warning of result.warnings) console.log(`  warning: ${warning}`)
       }
@@ -212,6 +341,101 @@ async function main() {
       console.error(`ERROR: ${error.message}`)
       process.exitCode = 1
     }
+    return
+  }
+  if (command === 'verify-output') {
+    try {
+      const result = await verifyOutput(args._[1])
+      if (args.flags.json) console.log(JSON.stringify(result, null, 2))
+      else if (result.ok) console.log(`Verified ${result.actualFiles} files in ${result.outputDir}`)
+      else for (const issue of result.issues) console.error(`${issue.code}: ${issue.path}`)
+      if (!result.ok) process.exitCode = 1
+    } catch (error) {
+      jsonOrText({ ok: false, error: error.message }, args.flags)
+      process.exitCode = 1
+    }
+    return
+  }
+  if (command === 'compare-output') {
+    if (args.flags.markdown && args.flags.json) throw new ForgeError('Choose either --json or --markdown')
+    if (args._.length !== 3) throw new ForgeError('compare-output requires exactly two delivery directories')
+    const supported = new Set(['json', 'markdown', 'expect-data-only', 'row-keys', 'max-removed-row-percent', 'max-removed-key-percent'])
+    const unexpected = Object.keys(args.flags).find(flag => !supported.has(flag))
+    if (unexpected) throw new ForgeError(`Unsupported compare-output option: ${unexpected === 'validate' ? '--no-validate' : `--${unexpected}`}`)
+    let rowKeys
+    if (args.flags['row-keys'] !== undefined) {
+      try {
+        rowKeys = JSON.parse((await readFile(args.flags['row-keys'], 'utf8')).replace(/^\uFEFF/, ''))
+      } catch (error) {
+        const result = { ok: false, error: `Could not read row keys: ${error.message}` }
+        if (args.flags.markdown) process.stdout.write(renderReviewMarkdown(result))
+        else jsonOrText(result, args.flags)
+        process.exitCode = 1
+        return
+      }
+    }
+    const percent = value => value === undefined ? undefined : value.trim() ? Number(value) : NaN
+    const result = await compareOutput({
+      baselineDir: args._[1], candidateDir: args._[2], expectDataOnly: args.flags['expect-data-only'], rowKeys,
+      maxRemovedRowPercent: percent(args.flags['max-removed-row-percent']),
+      maxRemovedKeyPercent: percent(args.flags['max-removed-key-percent']),
+      includeReviewMarkdown: args.flags.markdown,
+    })
+    if (args.flags.markdown) process.stdout.write(result.reviewMarkdown)
+    else if (args.flags.json) console.log(JSON.stringify(result, null, 2))
+    else {
+      if (result.scope) {
+        console.log(`${result.scope}: ${result.inputs.length} input changes, ${result.files.length} file changes`)
+        for (const input of result.inputs) console.log(`${input.code} input: ${input.id}`)
+        for (const file of result.files) {
+          const rows = file.area === 'embedded-data' ? ` (${file.beforeRows} → ${file.afterRows} rows)` : ''
+          const label = file.visual?.title ? ` [${file.visual.title}]` : ''
+          console.log(`${file.code} ${file.area}: ${file.path}${rows}${label}`)
+          if (file.rowChanges?.status === 'compared') {
+            const { retained, added, removed, removedPercent } = file.rowChanges
+            console.log(`  Rows: ${retained} retained, ${added} added, ${removed} removed (${Number(removedPercent.toFixed(6))}%)`)
+          }
+          for (const detail of file.details?.slice(0, 5) ?? []) {
+            const subject = detail.pointer ?? `${detail.table}[${detail.name}]${detail.property ? ` ${detail.property}` : ''}`
+            console.log(`  ${detail.code} ${detail.kind}: ${subject}`)
+          }
+          for (const impact of file.affectedVisuals?.slice(0, 5) ?? []) {
+            if (!impact.indirect || !(impact.indirect.baseline.measureCount || impact.indirect.candidate.measureCount)) continue
+            const counts = `${impact.indirect.baseline.visualCount} → ${impact.indirect.candidate.visualCount}`
+            console.log(`  ${impact.table}[${impact.name}]: ${counts} indirectly referenced visuals`)
+          }
+          if (file.details?.length > 5 || file.detailsTruncated || file.affectedVisuals?.length) {
+            console.log('  See --json for additional details and visual references.')
+          }
+        }
+        for (const entry of result.keyedTables ?? []) {
+          const location = entry.candidatePath ?? entry.baselinePath ?? entry.table
+          if (entry.status === 'unavailable') console.error(`Business key unavailable: ${location} (${entry.reason})`)
+          else console.log(`Business key ${location}: ${entry.unchanged} unchanged, ${entry.updated} updated, ${entry.added} added, ${entry.removed} removed`)
+          for (const total of entry.numericTotals ?? []) {
+            if (total.status === 'unavailable') continue
+            const { baseline, candidate, delta } = total
+            console.log(`  ${total.column}: ${baseline.sum ?? 'unavailable'} → ${candidate.sum ?? 'unavailable'} (Δ ${delta ?? 'unavailable'}, blanks ${baseline.blank} → ${candidate.blank})`)
+          }
+        }
+      }
+      if (result.error) console.error(result.error)
+      for (const violation of result.rowPolicy?.violations ?? []) {
+        console.error(`${violation.code}: ${violation.path}${violation.reason ? ` (${violation.reason})` : ''}`)
+      }
+      for (const violation of result.keyPolicy?.violations ?? []) {
+        console.error(`${violation.code}: ${violation.path ?? violation.table}${violation.reason ? ` (${violation.reason})` : ''}`)
+      }
+      for (const issue of result.numericIssues ?? []) {
+        console.error(`${issue.code}: ${issue.path} [${issue.column}]`)
+      }
+      for (const side of ['baseline', 'candidate']) {
+        const delivery = result[side]
+        if (delivery?.error) console.error(`${side}: ${delivery.error}`)
+        for (const issue of delivery?.issues ?? []) console.error(`${side} ${issue.code}: ${issue.path}`)
+      }
+    }
+    if (!result.ok) process.exitCode = 1
     return
   }
   if (command === 'open') {
@@ -251,7 +475,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(`ERROR: ${error.message}`)
-  if (error.details?.length) console.error(error.details.join('\n'))
+  jsonOrText({ ok: false, error: error.message, details: error.details ?? [] }, { json: process.argv.slice(2).includes('--json') })
   process.exitCode = 1
 })

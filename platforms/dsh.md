@@ -17,6 +17,10 @@ Or, from a DSH session with the `plugin_manager` tool, call `install_bundle` wit
 | Tool | Purpose |
 |---|---|
 | `powerbi_create` | Build a `.pbip` from a spec object or spec file (headless, never opens a window) |
+| `powerbi_templates` | Inspect the built-in templates and their CSV input requirements |
+| `powerbi_batch` | Preflight multiple CSVs and build one `.pbip` per variant from a shared template |
+| `powerbi_verify_output` | Check the files in a batch output against its build receipt |
+| `powerbi_compare_output` | Verify two deliveries and compare their input, model, and report changes |
 | `powerbi_help` | Full spec reference |
 | `powerbi_validate` | Validate an existing `.pbip` (headless) |
 | `powerbi_open` | Explicitly open in Power BI Desktop (this is the only visible-UI action) |

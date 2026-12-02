@@ -1,0 +1,6 @@
+Period,Site,System,Window,Requests,FailedRequests
+2026-01-01,Lab,Relay,Baseline,8000,48
+2026-01-01,Lab,Gateway,Baseline,60000,200
+2026-02-01,Lab,Relay,Current,9500,91
+2026-02-01,Lab,Gateway,Current,94000,870
+2026-02-01,Lab,Notifications v2,Current,800,28

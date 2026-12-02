@@ -1,0 +1,5 @@
+Period,Supplier,Plant,Defects,ObservedUnits,DowntimeMinutes
+2026-01-01,Forge Components,River,7,2500,90
+2026-02-01,Forge Components,River,4,,0
+2026-02-01,Delta Castings,River,3,400,450
+2026-02-01,Mill Components,Hill,18,4200,

@@ -1,0 +1,5 @@
+{
+  "id": "conversion-funnel-example",
+  "templateId": "conversion-funnel",
+  "variants": [{ "id": "imported", "csv": "conversion-funnel.csv" }]
+}

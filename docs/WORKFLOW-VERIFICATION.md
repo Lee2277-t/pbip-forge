@@ -1,0 +1,161 @@
+# 可复现生成与交付校验
+
+PBIP Forge 的对标范围是从 CSV 或事件明细生成本地 Power BI 工程，再由接收方检查交付结果。
+
+| 项目 | 文档描述的重点 |
+| --- | --- |
+| PBIP Factory | 从现有 PBIP 模板和 CSV 参数批量生成项目，支持 BIM 与 TMDL。[项目文档](https://github.com/Bonehead-Labs/PBIP-Factory) |
+| powerbi-autopilot | 面向 Agent 的主题优先报表生成，强调在 Power BI Desktop 中检查结果。[项目文档](https://github.com/Haweee47/powerbi-autopilot) |
+| pbi-tools | 提取 PBIX/PBIT 以纳入源码管理，并提供编译和部署工具。[命令参考](https://github.com/pbi-tools/pbi-tools/blob/main/docs/usage.md) |
+| Microsoft Skills for Fabric | 本地 PBIR 作者工具、能力参考、渲染评审及 Fabric 管理。[作者工具指引](https://github.com/microsoft/skills-for-fabric/blob/main/skills/powerbi-report-cli/references/authoring.md) |
+
+以上对照依据各项目公开文档。PBIP Forge 的可重复用例由本仓库测试执行。
+
+## 验收用例
+
+- **重建**。同一份批量清单在不同目录重复生成，所有文件逐字节一致，包含生成清单。
+- **真实数据**。Daqing Chen 的 UCI Online Retail（2015）筛得 397,884 条有效购买事件，生成 51 行匿名聚合队列，对照独立计算逐行一致。[数据来源](https://doi.org/10.24432/C5BW33) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- **传输**。将留存输出复制到含中文和空格的目录，交付校验仍通过。
+- **错误指标**。将四周观察人数卡片换绑到已有的「新用户」指标。结构校验通过，交付校验定位到变动的 `visual.json`。删除 CSV、加入额外文件也会分别报告。
+
+```powershell
+node test/self-test.mjs
+node bin/pbip-forge.mjs verify-output "<批量或留存输出目录>" --json
+```
+
+## 如何解释结果
+
+生成清单保存输入摘要和输出文件的相对路径与 SHA-256，校验可以离线运行。JSON 中的 `issues` 按路径排序，`code` 为 `modified`、`missing` 或 `added`。校验失败的 CLI 退出码为 1。Agent 工具是 `powerbi_verify_output`。
+
+校验覆盖目录内文件的字节与增删，包括 Power BI Desktop 新增的本地文件。交付前可在未打开过的副本上核对。若要验证来源，将清单与发送方单独提供的受信副本比较。模型和字段校验使用 `validate --require-tmdl`，原生交互和 DAX 结果需要另行验证。
+
+## 两版交付核对
+
+每次例行更新写到一个新目录，保留相同的批次 ID 和变体 ID。将上一版传为基准，新交付传为候选。命令验证两份目录后按输入 ID 和相对文件路径列出增删与修改。内嵌数据表的变化会附带前后行数。Agent 可以用 `powerbi_compare_output`，参数为 `baselineDir`、`candidateDir` 和可选的 `expectDataOnly`。
+
+```powershell
+node bin/pbip-forge.mjs compare-output previous-build new-build --expect-data-only --json
+```
+
+| `scope` | 含义 |
+| --- | --- |
+| `identical` | 输入摘要和交付文件相同。两份目录的位置可以不同。 |
+| `data-only` | 输入内容或内嵌数据变化，模型定义、报表及工程清单保持一致。留存工程还允许聚合 CSV 和随之更新的内层回执发生变化。 |
+| `review-required` | 存在模型定义、报表、其他交付文件的变化，或新增、删除了变体、文件或工程。 |
+
+两份目录完整且属于同一工作流时，普通对比返回退出码 `0`。回执损坏、目录不完整或不同工作流之间的对比返回 `1`。启用 `--expect-data-only` 时，`review-required` 也返回 `1`，并保留差异列表。自定义 M 查询或无法识别为 Forge 内嵌数据表的 TMDL 修改归到模型。回执比较校验文件完整性，来源仍由发送方提供的受信回执确认。
+
+### 可分享的复核报告
+
+用 `--markdown` 将复核摘要写入标准输出。需要结构化结果和报告时，Codex 与 DSH 可在 `powerbi_compare_output` 中传入 `includeReviewMarkdown: true`，从 `reviewMarkdown` 取出同一份报告。
+
+```powershell
+node bin/pbip-forge.mjs compare-output previous-build new-build --row-keys keys.json --expect-data-only --markdown > review.md
+```
+
+报告使用相对文件路径，汇总回执完整性、门槛结果、业务键、数值总计与图表影响。摘要值来自两份 `build-receipt.json` 的 SHA-256，可用于和原回执核对版本。报告使用英文，单节最多展示 40 项，完整差异可用 JSON 查看。报告保留聚合值、表名和相关图表名称，公式正文和原始记录留在本地。
+
+GitHub Actions 中可把报告添加到任务摘要。保留命令的退出码，拦截交付时该步骤仍会失败，已有摘要也会显示。 [GitHub Actions 任务摘要文档](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary)
+
+```yaml
+- name: Review Power BI delivery
+  shell: bash
+  run: |
+    node bin/pbip-forge.mjs compare-output previous-build new-build --expect-data-only --markdown >> "$GITHUB_STEP_SUMMARY"
+```
+
+### 内嵌数据行变化
+
+`files[].rowChanges` 按完整嵌入记录统计 `retained`、`added`、`removed`。仅调整行顺序时，所有记录仍计入保留。同样的记录出现多次，会按出现次数比较。任一单元格的值发生变化时，系统将旧记录计为移除、新记录计为新增。比较结果返回计数，记录值留在原工程中。
+
+可选的 `--max-removed-row-percent` 或 Agent 参数 `maxRemovedRowPercent` 接受 0 到 100。每张变化或被删除的旧表单独计算 `removed / beforeRows × 100`。超过门槛时返回退出码 `1`，具体文件和原因见 `rowPolicy.violations`。`0` 适用于仅追加数据的任务。正常更正旧记录时，可按业务允许的更正比例设门槛。
+
+```powershell
+node bin/pbip-forge.mjs compare-output previous-build new-build --expect-data-only --max-removed-row-percent 5 --json
+```
+
+支持 Forge 写出的单个内嵌 `#table` 分区。遇到模式变化或自定义 M 导致已变化的旧表无法比较时，启用移除比例门槛会要求复核。外部数据源的实时数据不在交付目录内，需在源系统核对。报表和度量值定义的变化可另外用 `--expect-data-only` 约束。
+
+### 按业务键核对更新
+
+在 `keys.json` 写入表名和能唯一定位一行的列。使用生成模型中的表名和分区列名，名称和值按原样匹配。内置模板的 `powerbi_templates` 或 `templates <ID> --json` 提供 `input.keyColumns`。
+
+```json
+[{ "table": "Quality", "columns": ["Period", "Supplier", "Plant"] }]
+```
+
+```powershell
+node bin/pbip-forge.mjs compare-output previous-build new-build --row-keys keys.json --max-removed-key-percent 0 --json
+```
+
+CLI 读取 JSON 文件，Codex 或 DSH 将同一数组传给 `rowKeys`。`keyedTables` 按工程分别列出键不变且数值不变的行、同键更新的行、新键、消失的旧键，以及各更新列的影响行数。具体键值与记录值留在模型文件中。新旧表的结构需要一致，全部键字段都须非空且组合唯一。缺列、重复键或不能读取内嵌数据时，工具会返回具体原因并要求复核。
+
+`--max-removed-key-percent` 或 `maxRemovedKeyPercent` 对配置的每张表限制消失的旧键比例。同键更新可通过 `0` 门槛。原有 `--max-removed-row-percent` 仍按整行计算，两条门槛可以组合使用，各自报告违规项。
+
+### 数值总计与变化门槛
+
+在同一份 `rowKeys` 配置里，可给内嵌数值列添加 `numericTotals`。下面检查缺陷数总计的绝对变化最多为 2，同时报告停机数据的覆盖情况。
+
+```json
+[
+  {
+    "table": "Quality",
+    "columns": ["Period", "Supplier", "Plant"],
+    "numericTotals": [{ "column": "Defects", "maxAbsoluteDelta": "2" }, { "column": "DowntimeMinutes" }]
+  }
+]
+```
+
+`keyedTables[].numericTotals` 按工程分别返回前后总计、非空行数、空值行数和净差。总计、净差和门槛以十进制字符串返回。工具精确相加的是工程中已经写出的数值。总计覆盖各版本的整张表，自动纳入新增和移除的行。
+
+已观测到的零计为 `"0"`。整列没有观测值时总计为 `null`。配置 `maxAbsoluteDelta` 后，净差的绝对值超过门槛或任一版无法得到总计，命令返回退出码 `1`，问题见 `numericIssues`。如需保留门槛的全部小数位，请在 JSON 中用普通十进制字符串填写。该检查针对内嵌列的算术总计，DAX 聚合和筛选上下文需单独验收。
+
+### 度量值与报表属性
+
+对比结果的 `files[].details` 给出改动位置与标量的前后值。TMDL 度量值由表名、度量值名和属性定位，可以看到公式、格式和度量值增删。PBIR 使用 JSON Pointer，例如 `/position/width` 表示图表宽度，`/visual/query/queryState/.../Measure/Property` 表示绑定的度量值。
+
+公式或格式变化、度量值新增或移除时，`files[].affectedVisuals` 会分别列出两个版本中直接使用该度量值的图表和排序引用，包括页名和可用的图表标题。`visualCount` 统计图表数，`referenceCount` 统计绑定和排序引用的总次数。单个文件最多列出 30 项详细变化，较长的标量以预览形式展示。
+
+公式变化或度量值增删还会提供 `affectedVisuals[].indirect`。它分别从旧版和新版的 DAX 表达式追踪其他度量值，再连接到相关图表。`chain` 从改动的度量值排到图表绑定的度量值，每个目标保留一条最短路径。例如，调整 `Reported Defects` 会通过 `Measured Defects` 和 `Defects per 1,000` 到达每千件缺陷率卡片。同一图表可同时出现在直接引用与间接依赖中。
+
+这是生成工程的静态分析。注释与字符串不计作引用，遇到同名字段、公式内可能的临时列名或无法解析的定义时会跳过相应引用，并在 `indirect.*.analysis` 标为 `partial`。计算列、计算组、动态表达式与 DAX 执行结果需要在加载后的模型另行验收。微软的 `INFO.CALCDEPENDENCY` 可用于检查运行中模型的依赖。 [微软 DAX 引用规则](https://learn.microsoft.com/en-us/dax/best-practices/dax-column-measure-references) · [运行中模型的依赖查询](https://learn.microsoft.com/en-us/dax/info-calcdependency-function-dax)
+
+## 样例指标验收
+
+通过 `templates <ID> --json` 查找 `input.batchExample` 和 `input.metricCheck`。先通过清单生成样例工程，再对加载后的模型运行对应 `.dax` 文件。每行的 `Pass` 应为 `TRUE`。例如，用以下命令生成 SLA 验收工程，然后运行 `examples/template-metrics/service-sla.dax`。
+
+```powershell
+node bin/pbip-forge.mjs batch examples/template-inputs/service-sla.json --output sla-metric-check --require-tmdl --json
+```
+
+七份查询覆盖总额、筛选后的业务指标、加权分母、基线缺失，以及 DAX 空值与已观测零值。预期值针对清单里的 CSV，使用自己的数据时应重新独立计算预期值。TMDL 和 PBIR 检查可在本地离线运行，查询中的 `Actual` 需要加载模型并在 DAX 引擎中计算。[微软 DAX 查询参考](https://learn.microsoft.com/en-us/dax/dax-queries)
+
+在本地验收中，使用微软 Power Query 解析器读取七份生成工程的 M 分区，逐字段核对 31 行样例数据，并独立复算 34 个查询预期值。附加用例验证了带引号、制表符、跨行字段和字面量转义标记的 CSV 值能完整写入分区。[Power Query 解析器](https://github.com/microsoft/powerquery-parser)
+
+## 同一工程的外部校验
+
+用微软的 `powerbi-report-author` 0.5.0 和 PBIP Forge 对同一份 UCI 真实留存工程及其故障副本运行校验。微软命令使用默认 Schema 校验，PBIP Forge 使用独立 Tabular 组件检查 TMDL 和模型字段。两边均以退出码及诊断为准。[微软 CLI 命令参考](https://github.com/microsoft/skills-for-fabric/blob/main/skills/powerbi-report-cli/references/authoring/powerbi-report-author-cli.md)
+
+| 用例 | PBIP Forge | 微软 CLI |
+| --- | --- | --- |
+| 正常工程 | 通过 | 通过 |
+| 重复页面顺序项 | 报错 | 报错 |
+| 默认页面不存在 | 警告 | 警告 |
+| 图表宽度变成字符串 | 报错 | 报错 |
+| 图表标识与目录名不一致 | 报错 | 通过 |
+| 热力图引用未投影的查询字段 | 报错 | 通过 |
+| 图表绑定不存在的模型度量 | 报错 | 通过 |
+| 省略可选的 `pageOrder` | 通过并检查全部页面 | 报错 |
+| `pageOrder` 省略一个现有页面 | 通过并检查全部页面 | 警告 |
+
+首次外部检查发现主题名和资源引用不一致、折线标记属性位置错误，以及标题文本框高度不足。修复后，六套模板在微软 CLI 的 `--no-schema` 检查中均为零错误、零警告。真实留存工程的默认检查也是零错误、零警告。用例体现各命令在本轮参数下的覆盖差异。微软公开的页面 Schema 允许省略页面顺序，并规定未列出的页面仍会追加。[页面元数据 Schema](https://developer.microsoft.com/json-schemas/fabric/item/report/definition/pagesMetadata/1.0.0/schema.json)
+
+PBIP Forge 报告在 `validation.pbir.issues` 中给出代码、文件和 JSON Pointer。校验覆盖生成用例中的页面、视觉标识、几何、主题引用和格式查询引用。原生报表渲染与 DAX 执行需要单独验收。
+
+## 供应商质量的外部数据验证
+
+供应商质量模板首页分开排序绝对缺陷和停机影响，明细页同时展示全部缺陷、分母已知时的缺陷数和实际分母。设计参考微软供应商质量样例的缺陷与停机两个指标。[样例设计说明](https://learn.microsoft.com/power-bi/create-reports/sample-supplier-quality)
+
+验证使用微软 AdventureWorks OLTP 样例的采购单、采购单明细和供应商文件。筛出状态为完成的采购单，按采购单月份和供应商汇总。`ReceivedQty` 作为单位数，`RejectedQty` 作为缺陷计数。源数据无工厂和停机观测，归入同一个公司范围，停机留空。Python 与 SQLite 对 8,169 条明细汇总得到的 1,317 行逐项一致，覆盖 79 家供应商，总计收货 2,060,051 件和拒收 24,445 件，即每千件拒收约 11.87 件。[AdventureWorks 官方样例](https://learn.microsoft.com/en-us/sql/samples/adventureworks-install-configure)
+
+独立复算验证的是输入数据口径与预期指标值。工程另行通过 TMDL、字段绑定、交付清单和微软报表 CLI 校验。

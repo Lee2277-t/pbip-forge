@@ -1,0 +1,102 @@
+const MAX_ITEMS = 40
+const MAX_CELL_LENGTH = 240
+
+function cell(value) {
+  const text = String(value ?? '—').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ')
+  const shortened = text.length > MAX_CELL_LENGTH ? `${text.slice(0, MAX_CELL_LENGTH)}…` : text
+  // Neutralize markup, links and table delimiters in report-derived values.
+  return shortened.replace(/[&<>`|\\\[\]*_~!#@:.]/g, character => `&#${character.codePointAt(0)};`)
+}
+
+function table(lines, heading, headers, rows) {
+  if (!rows.length) return
+  lines.push('', `## ${heading}`, '', `| ${headers.join(' | ')} |`, `| ${headers.map(() => '---').join(' | ')} |`)
+  for (const row of rows.slice(0, MAX_ITEMS)) lines.push(`| ${row.map(cell).join(' | ')} |`)
+  if (rows.length > MAX_ITEMS) lines.push('', `Showing ${MAX_ITEMS} of ${rows.length} entries. See the JSON result for the full list.`)
+}
+
+const scopes = new Map([
+  ['identical', 'No differences'], ['data-only', 'Data-only changes'], ['review-required', 'Review required'],
+])
+
+export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
+  const { baseline, candidate, evidence, rowPolicy, keyPolicy } = result
+  const outcome = !result.scope ? 'Comparison incomplete' : result.ok ? scopes.get(result.scope) : 'Blocked by review checks'
+  const lines = ['# PBIP Forge delivery review', '', `**${outcome}**`]
+  if (result.scope) {
+    lines.push('', `${result.inputs.length} input change(s) and ${result.files.length} file change(s).`)
+    if (!result.ok && result.scope === 'review-required') lines.push('', 'The comparison includes changes that require review.')
+  } else {
+    if (baseline?.ok && candidate?.ok && baseline.workflow !== candidate.workflow) {
+      lines.push('', 'The deliveries use different workflows.')
+    } else {
+      lines.push('', 'See the local JSON result for details on the comparison failure.')
+    }
+  }
+
+  if (baseline || candidate) {
+    table(lines, 'Delivery receipts', ['Delivery', 'Integrity', 'Files', 'Receipt SHA-256'], [
+      ['Baseline', baseline?.ok ? 'Verified' : 'Unverified', baseline?.actualFiles, evidence?.baselineReceiptSha256],
+      ['Candidate', candidate?.ok ? 'Verified' : 'Unverified', candidate?.actualFiles, evidence?.candidateReceiptSha256],
+    ])
+  }
+  table(lines, 'Receipt issues', ['Delivery', 'Issue', 'Relative file'], [
+    ...(baseline?.issues ?? []).map(issue => ['Baseline', issue.code, issue.path]),
+    ...(candidate?.issues ?? []).map(issue => ['Candidate', issue.code, issue.path]),
+  ])
+
+  const checks = []
+  if (expectDataOnly && result.scope) checks.push(['Data-only updates', 'Stable report and model definition', result.scope === 'review-required' ? 'Blocked' : 'Passed'])
+  if (rowPolicy) checks.push(['Whole-row removal', `${rowPolicy.maxRemovedRowPercent}%`, rowPolicy.violations.length ? 'Blocked' : 'Passed'])
+  if (keyPolicy) checks.push(['Business-key removal', `${keyPolicy.maxRemovedKeyPercent}%`, keyPolicy.violations.length ? 'Blocked' : 'Passed'])
+  table(lines, 'Review checks', ['Check', 'Limit', 'Outcome'], checks)
+  table(lines, 'Policy issues', ['Issue', 'Location', 'Detail'], [
+    ...(rowPolicy?.violations ?? []).map(issue => [issue.code, issue.path, issue.reason ?? `${issue.removedPercent}% removed`]),
+    ...(keyPolicy?.violations ?? []).map(issue => [issue.code, issue.path ?? issue.table, issue.reason ?? `${issue.removedPercent}% removed`]),
+    ...(result.numericIssues ?? []).map(issue => [issue.code, issue.path, issue.column]),
+  ])
+
+  const keyed = result.keyedTables ?? []
+  table(lines, 'Business keys', ['Table', 'Unchanged', 'Updated', 'Added', 'Removed', 'Outcome'], keyed.map(entry => [
+    entry.candidatePath ?? entry.baselinePath ?? entry.table, entry.unchanged, entry.updated, entry.added, entry.removed,
+    entry.reason ?? 'Compared',
+  ]))
+  table(lines, 'Numeric totals', ['Table or column', 'Baseline', 'Candidate', 'Delta', 'Blank rows', 'Limit', 'Outcome'], keyed.flatMap(entry => (
+    (entry.numericTotals ?? []).map(total => [
+      `${entry.candidatePath ?? entry.baselinePath ?? entry.table} [${total.column}]`, total.baseline?.sum ?? 'Unavailable',
+      total.candidate?.sum ?? 'Unavailable', total.delta ?? 'Unavailable',
+      total.baseline && `${total.baseline.blank} → ${total.candidate.blank}`, total.maxAbsoluteDelta,
+      total.issue ?? (total.maxAbsoluteDelta === undefined ? 'Reported' : 'Passed'),
+    ])
+  )))
+  const files = result.files ?? []
+  table(lines, 'Whole rows', ['Relative table file', 'Retained', 'Added', 'Removed', 'Outcome'], files
+    .filter(file => file.rowChanges).map(file => [file.path, file.rowChanges.retained, file.rowChanges.added,
+      file.rowChanges.removed, file.rowChanges.reason ?? 'Compared']))
+  table(lines, 'Inputs', ['Input', 'Change'], (result.inputs ?? []).map(input => [input.id, input.code]))
+  table(lines, 'Files', ['Relative file', 'Area', 'Change', 'Visual'], files.map(file => [file.path, file.area, file.code, file.visual?.title]))
+  table(lines, 'Model and report details', ['Relative file', 'Kind', 'Change', 'Location'], files.flatMap(file => (
+    (file.details ?? []).map(detail => [file.path, detail.kind, detail.code, detail.pointer
+      ?? `${detail.table}[${detail.name}]${detail.property ? ` ${detail.property}` : ''}`])
+  )))
+  table(lines, 'Visual impact', ['Measure', 'Direct visuals', 'Indirect visuals', 'Related page or visual'], files.flatMap(file => (
+    (file.affectedVisuals ?? []).map(impact => {
+      const indirect = impact.indirect
+      const candidateUses = [...(indirect?.candidate.references ?? []), ...impact.candidate.references]
+      const related = candidateUses.length ? candidateUses : [...(indirect?.baseline.references ?? []), ...impact.baseline.references]
+      const labels = [...new Set(related.map(reference => [reference.page, reference.visual?.title]
+        .filter(Boolean).join(' / ')).filter(Boolean))]
+      return [`${impact.table}[${impact.name}]`, `${impact.baseline.visualCount} → ${impact.candidate.visualCount}`,
+        indirect ? `${indirect.baseline.visualCount} → ${indirect.candidate.visualCount}` : undefined,
+        labels.slice(0, 3).join(' · ') || undefined]
+    })
+  )))
+  if (files.some(file => file.affectedVisuals?.some(impact => impact.indirect?.baseline.analysis?.status === 'partial'
+    || impact.indirect?.candidate.analysis?.status === 'partial'))) {
+    lines.push('', 'Some indirect visual counts are based on partial static analysis.')
+  }
+  if (files.some(file => file.detailsTruncated || file.affectedVisualsTruncated)) {
+    lines.push('', 'Some file-level change lists are truncated. See the JSON result for details.')
+  }
+  return lines.join('\n') + '\n'
+}

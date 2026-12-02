@@ -16,6 +16,45 @@ node "<PBIP_FORGE_DIR>/bin/pbip-forge.mjs" build spec.json --output "<OUT_DIR>" 
 
 3. Otherwise use the MCP server `node "<PBIP_FORGE_DIR>/mcp/server.mjs"`.
 
+For sales reviews, budget variance, service SLA, error triage, conversion funnels, cohort retention, or supplier quality, look up `powerbi_templates`
+or `templates <id> --json` for the scenario, required CSV fields, and the `input`
+object. Check `input.rowGrain` and `input.notes` against the provided data.
+Use demo rows only for a requested sample. For real data, use a batch manifest
+with `templateId`; `input.batchExample` and `input.csvExample` are copyable examples.
+
+For weekly retention from event rows, use `powerbi_retention` or `retention <events.csv>`.
+For an event export with different headers, map UserId, EventDate and Channel using
+`columnMap` or `--column-map <json-file>` before previewing the aggregation.
+Use qualified events with `UserId,EventDate,Channel`, preserve pre-cohort history, and
+derive the exclusive observation cutoff from the data owner or export metadata.
+Run a dry run before generation. If acquisition channels conflict on the first
+activity date, resolve the assignment from the source.
+
+For projects that share a template and use different CSV inputs for one table,
+call `powerbi_batch` with `dryRun: true` and either an absolute `manifestPath`
+or an inline `manifest` with a built-in `templateId` and absolute CSV paths.
+Resolve CSV issues by variant, line, and column, then call again with `dryRun: false`
+and a new absolute `outputDir`. If the tool is unavailable, run
+`batch <manifest.json> --dry-run --json`, then `batch <manifest.json> --output <new-dir> --json`.
+Use the returned project paths and per-variant validation status.
+If an export uses different headers or has extra columns, inspect `variants[].headers`
+and pass `columnMap` on each relevant variant. Map the template field to its source
+header after confirming what it represents. The selected values must meet the template row grain.
+When handing off an unedited batch or retention directory, keep its
+`build-receipt.json` and run `powerbi_verify_output` or `verify-output <dir> --json`
+after copying or extracting it.
+For scheduled updates, build into a new directory with the same batch and variant IDs.
+Use `powerbi_compare_output` or `compare-output <baseline> <candidate> --json` to review
+the difference. Set `expectDataOnly: true` or `--expect-data-only` when the workflow
+requires the report and model definition to remain stable.
+For append-only data, use `maxRemovedRowPercent: 0` or `--max-removed-row-percent 0`.
+The threshold is per existing table and counts an edited record as one removal and one addition.
+To allow updates while protecting existing business keys, set `rowKeys` with the table's
+key columns and `maxRemovedKeyPercent: 0`. For built-in templates use `input.keyColumns`.
+When engine verification is required, use `requireTmdl: true` for `powerbi_batch`
+generation or `--require-tmdl` with `batch` or `validate`. Check that
+`validation.tmdl.status` is `passed`.
+
 Always read the spec reference first:
 
 - Tool: `powerbi_help`

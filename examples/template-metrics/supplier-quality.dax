@@ -1,0 +1,15 @@
+// Run against the project built from this template's batchExample.
+EVALUATE
+ADDCOLUMNS(
+    UNION(
+        ROW("Metric", "All reported defects", "Actual", [Reported Defects], "Expected", 32),
+        ROW("Metric", "Measured defects", "Actual", [Measured Defects], "Expected", 28),
+        ROW("Metric", "Normalized rate", "Actual", [Defects per 1,000], "Expected", 28000.0 / 7100),
+        ROW("Metric", "Downtime hours", "Actual", [Downtime Hours], "Expected", 9),
+        ROW("Metric", "Downtime coverage", "Actual", [Downtime Coverage], "Expected", 0.75),
+        ROW("Metric", "Hill missing downtime", "Actual", CALCULATE([Downtime Hours], 'Quality'[Plant] = "Hill"), "Expected", BLANK()),
+        ROW("Metric", "Hill downtime coverage", "Actual", CALCULATE([Downtime Coverage], 'Quality'[Plant] = "Hill"), "Expected", 0)
+    ),
+    "Pass", IF(ISBLANK([Expected]), ISBLANK([Actual]), NOT ISBLANK([Actual]) && ABS([Actual] - [Expected]) < 0.000001)
+)
+ORDER BY [Metric]

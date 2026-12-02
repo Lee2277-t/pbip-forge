@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Seven ready-to-build templates with sample data, input contracts, and DAX acceptance queries.
+- Batch creation and weekly cohort retention from CSV, with source-column mapping, preflight diagnostics, and repeatable project identifiers.
+- Optional Windows TMDL parsing and checks for written Power BI report field bindings.
+- Release comparison with delivery receipts, row and business-key reconciliation, numeric controls, and static DAX impact tracing.
+- Markdown review reports for humans and GitHub Actions, through the CLI, Codex MCP, and the DSH plugin.
+- A release asset build that packages committed source and seven synthetic starter reports.
+
 ## 1.0.2 — 2026-11-18
 
 - Public release: no machine-specific wording in the docs, no "already installed"

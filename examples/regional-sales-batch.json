@@ -1,0 +1,10 @@
+{
+  "id": "regional-sales",
+  "template": "sales-dashboard.json",
+  "table": "Sales",
+  "variants": [
+    { "id": "north", "csv": "regional-sales/north.csv" },
+    { "id": "south", "csv": "regional-sales/south.csv" },
+    { "id": "west", "csv": "regional-sales/west.csv" }
+  ]
+}

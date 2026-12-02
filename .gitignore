@@ -8,3 +8,4 @@ Thumbs.db
 
 # Generated projects used while testing
 pbip-out/
+.tmdl-validator/

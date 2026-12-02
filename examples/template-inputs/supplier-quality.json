@@ -1,0 +1,5 @@
+{
+  "id": "supplier-quality-example",
+  "templateId": "supplier-quality",
+  "variants": [{ "id": "imported", "csv": "supplier-quality.csv" }]
+}

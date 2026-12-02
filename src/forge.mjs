@@ -1,8 +1,7 @@
 import { readFile, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import {
-  ForgeError, ensureDir, isBlank, isObject, safeFileBase,
-  uuid, writeJson,
+  ForgeError, ensureDir, isBlank, isObject, projectIds, safeFileBase, writeJson,
 } from './util.mjs'
 import { loadTableData, normalizeDataType } from './data.mjs'
 import { buildSemanticModel } from './tmdl.mjs'
@@ -35,7 +34,7 @@ function normalizeSummarize(column, provided) {
   return 'none'
 }
 
-function normalizeColumns(table, loaded, warnings) {
+function normalizeColumns(table, loaded, warnings, uuid) {
   const source = loaded?.columns ?? []
   const out = []
   const seen = new Set()
@@ -58,7 +57,7 @@ function normalizeColumns(table, loaded, warnings) {
       expression: raw.expression ? String(raw.expression) : undefined,
       sortByColumn: raw.sortByColumn ? String(raw.sortByColumn) : undefined,
       description: raw.description ? String(raw.description) : undefined,
-      lineageTag: uuid(),
+      lineageTag: uuid('column', table.name, name),
       _values: raw._values,
     }
     column.summarizeBy = normalizeSummarize(column, raw.summarizeBy)
@@ -83,7 +82,7 @@ function normalizeColumns(table, loaded, warnings) {
   return out
 }
 
-function normalizeMeasures(table) {
+function normalizeMeasures(table, uuid) {
   const list = Array.isArray(table.measures) ? table.measures : []
   const seen = new Set()
   return list.map((raw, index) => {
@@ -101,12 +100,12 @@ function normalizeMeasures(table) {
       displayFolder: (raw.displayFolder ?? raw.folder) ? String(raw.displayFolder ?? raw.folder) : undefined,
       description: raw.description ? String(raw.description) : undefined,
       hidden: raw.hidden === true,
-      lineageTag: uuid(),
+      lineageTag: uuid('measure', table.name, name),
     }
   })
 }
 
-function normalizeHierarchies(table, columns) {
+function normalizeHierarchies(table, columns, uuid) {
   const list = Array.isArray(table.hierarchies) ? table.hierarchies : []
   const columnNames = new Map(columns.map((column) => [column.name.toLowerCase(), column.name]))
   return list.map((raw, index) => {
@@ -115,8 +114,8 @@ function normalizeHierarchies(table, columns) {
     if (levels.length === 0) throw new ForgeError(`Table "${table.name}": hierarchy "${name}" has no levels`)
     return {
       name,
-      lineageTag: uuid(),
-      levels: levels.map((level) => {
+      lineageTag: uuid('hierarchy', table.name, name, index),
+      levels: levels.map((level, levelIndex) => {
         const levelName = isObject(level) ? String(level.name ?? level.column ?? '') : String(level)
         const column = isObject(level) ? String(level.column ?? level.name ?? '') : String(level)
         if (!columnNames.has(column.toLowerCase())) {
@@ -125,14 +124,14 @@ function normalizeHierarchies(table, columns) {
         return {
           name: levelName || columnNames.get(column.toLowerCase()),
           column: columnNames.get(column.toLowerCase()),
-          lineageTag: uuid(),
+          lineageTag: uuid('level', table.name, name, index, levelIndex),
         }
       }),
     }
   })
 }
 
-async function normalizeTable(raw, warnings) {
+async function normalizeTable(raw, warnings, uuid) {
   if (!isObject(raw)) throw new ForgeError('Every table must be an object')
   const name = String(raw.name ?? '').trim()
   if (!name) throw new ForgeError('Every table needs a name')
@@ -150,10 +149,10 @@ async function normalizeTable(raw, warnings) {
     }
   }
 
-  const columns = normalizeColumns(raw, loaded, warnings)
+  const columns = normalizeColumns(raw, loaded, warnings, uuid)
   if (columns.length === 0) throw new ForgeError(`Table "${name}" has no columns`)
-  const measures = normalizeMeasures(raw)
-  const hierarchies = normalizeHierarchies(raw, columns)
+  const measures = normalizeMeasures(raw, uuid)
+  const hierarchies = normalizeHierarchies(raw, columns, uuid)
   const expression = hasExpression ? String(raw.expression).trim() : undefined
   const mode = raw.mode === 'directQuery' || raw.mode === 'directquery' ? 'directQuery' : 'import'
 
@@ -170,7 +169,7 @@ async function normalizeTable(raw, warnings) {
     hierarchies,
     expression,
     mode,
-    lineageTag: uuid(),
+    lineageTag: uuid('table', name),
     _rowCount: loaded?.rowCount ?? 0,
     _source: loaded?.source,
   }
@@ -191,7 +190,7 @@ function parseEndpoint(value, label) {
   throw new ForgeError(`${label} must look like "Table[Column]" or { table, column }`)
 }
 
-function normalizeRelationships(model, tablesByName) {
+function normalizeRelationships(model, tablesByName, uuid) {
   const list = Array.isArray(model.relationships) ? model.relationships : []
   const seen = new Set()
   return list.map((raw, index) => {
@@ -225,7 +224,7 @@ function normalizeRelationships(model, tablesByName) {
       : 'oneDirection'
 
     return {
-      id: uuid(),
+      id: uuid('relationship', fromTable.name, fromColumn.name, toTable.name, toColumn.name),
       fromTable: fromTable.name,
       fromColumn: fromColumn.name,
       toTable: toTable.name,
@@ -238,7 +237,7 @@ function normalizeRelationships(model, tablesByName) {
   })
 }
 
-function normalizeRoles(model, tablesByName) {
+function normalizeRoles(model, tablesByName, uuid) {
   const list = Array.isArray(model.roles) ? model.roles : []
   return list.map((raw, index) => {
     const name = String(raw.name ?? `Role ${index + 1}`).trim()
@@ -265,7 +264,7 @@ function normalizeRoles(model, tablesByName) {
       name,
       modelPermission: raw.modelPermission ?? 'read',
       tablePermissions: permissions,
-      id: uuid(),
+      id: uuid('role', name, index),
     }
   })
 }
@@ -293,20 +292,20 @@ function normalizeModel(spec, warnings) {
   return model
 }
 
-async function normalizeProject(spec, warnings) {
+async function normalizeProject(spec, warnings, uuid) {
   const name = String(spec.name ?? spec.projectName ?? '').trim()
   if (!name) throw new ForgeError('The spec needs a project "name"')
   const model = normalizeModel(spec, warnings)
   const tables = []
   const tablesByName = new Map()
   for (const raw of model.tables) {
-    const table = await normalizeTable(raw, warnings)
+    const table = await normalizeTable(raw, warnings, uuid)
     if (tablesByName.has(table.name.toLowerCase())) throw new ForgeError(`Duplicate table "${table.name}"`)
     tables.push(table)
     tablesByName.set(table.name.toLowerCase(), table)
   }
-  const relationships = normalizeRelationships(model, tablesByName)
-  const roles = normalizeRoles(model, tablesByName)
+  const relationships = normalizeRelationships(model, tablesByName, uuid)
+  const roles = normalizeRoles(model, tablesByName, uuid)
   if (tables.length > 1 && relationships.length === 0) {
     warnings.push('No relationships were defined; multi-table models usually need at least one relationship.')
   }
@@ -388,7 +387,8 @@ function validProjectName(base) {
 export async function buildProject(input, options = {}) {
   const { spec, specPath } = await loadSpec(input)
   const warnings = []
-  const project = await normalizeProject(spec, warnings)
+  const ids = projectIds(options.identity)
+  const project = await normalizeProject(spec, warnings, ids.uuid)
   const target = resolveOutput({ ...spec, name: project.name }, options, specPath)
   validProjectName(target.base)
 
@@ -419,6 +419,7 @@ export async function buildProject(input, options = {}) {
     dir: target.modelDir,
     projectName: target.base,
     model: project.model,
+    logicalId: ids.uuid('semantic-model'),
   })
 
   const reportSummary = await buildReport({
@@ -427,6 +428,7 @@ export async function buildProject(input, options = {}) {
     report: project.report,
     index,
     baseDir: specPath ? path.dirname(specPath) : target.outputDir,
+    ids,
   })
   warnings.push(...reportSummary.warnings)
 

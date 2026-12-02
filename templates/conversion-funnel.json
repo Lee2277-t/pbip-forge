@@ -1,0 +1,110 @@
+{
+  "description": "Find where a fixed visit-to-paid journey loses users, then compare conversions across entry channels.",
+  "table": "Funnel",
+  "input": {
+    "rowGrain": "One completed entry cohort date and acquisition channel.",
+    "notes": "Deduplicate users, verify the stage order and use the same elapsed window for every cohort. Stage counts can only stay the same or fall.",
+    "csvExample": "examples/template-inputs/conversion-funnel.csv",
+    "batchExample": "examples/template-inputs/conversion-funnel.json"
+  },
+  "spec": {
+    "name": "Product Conversion Funnel",
+    "theme": {
+      "name": "Product Conversion Funnel",
+      "background": "#FAF6EC",
+      "foreground": "#332B24",
+      "tableAccent": "#834118",
+      "dataColors": ["#9D531C", "#2B6B68", "#3A5986", "#784C72"],
+      "visualStyles": {
+        "page": { "*": { "background": [{ "color": { "solid": { "color": "#FAF6EC" } }, "transparency": 0 }] } },
+        "*": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#FFFFFF" } }, "transparency": 0 }], "title": [{ "fontFamily": "Segoe UI", "fontSize": 13, "fontColor": { "solid": { "color": "#332B24" } }, "bold": true, "heading": "Heading2" }] } },
+        "textbox": { "*": { "background": [{ "show": false }] } },
+        "cardVisual": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#F7E9D7" } }, "transparency": 0 }], "value": [{ "fontFamily": "Segoe UI", "fontSize": 30, "fontColor": { "solid": { "color": "#834118" } }, "bold": true }], "label": [{ "show": false }], "layout": [{ "backgroundShow": false }] } },
+        "pivotTable": { "*": { "columnHeaders": [{ "autoSizeColumnWidth": true, "columnAdjustment": "growToFit", "backColor": { "solid": { "color": "#FAF6EC" } }, "fontColor": { "solid": { "color": "#332B24" } }, "bold": true }], "rowHeaders": [{ "fontColor": { "solid": { "color": "#332B24" } } }], "grid": [{ "rowPadding": 8, "gridVertical": false }] } },
+        "lineChart": { "*": { "lineStyles": [{ "showMarker": true }] } }
+      }
+    },
+    "model": { "tables": [
+      {
+        "name": "Funnel",
+        "columns": [
+          { "name": "CohortStart", "type": "date", "description": "Date on which the entry cohort started. Supply only cohorts whose conversion window has ended.", "format": "MMM d, yyyy" },
+          { "name": "Channel", "type": "string", "description": "Acquisition channel at first eligible visit. One row per cohort date and channel." },
+          { "name": "Visited", "type": "int64", "description": "Unique users who entered the first stage." },
+          { "name": "SignedUp", "type": "int64", "description": "Unique entrants who then signed up inside the stated conversion window." },
+          { "name": "Activated", "type": "int64", "description": "Unique signed-up users who then activated inside the same window." },
+          { "name": "Paid", "type": "int64", "description": "Unique activated users who then paid inside the same window." }
+        ],
+        "rows": [
+          ["2026-06-01", "Paid Search", 7500, 3560, 1680, 410],
+          ["2026-06-01", "Organic", 4200, 2620, 1810, 690],
+          ["2026-06-01", "Referral", 1160, 840, 625, 310],
+          ["2026-07-01", "Paid Search", 8200, 3890, 1710, 430],
+          ["2026-07-01", "Organic", 4800, 2970, 2070, 775],
+          ["2026-07-01", "Referral", 1350, 955, 711, 343],
+          ["2026-08-01", "Paid Search", 10200, 4700, 1880, 498],
+          ["2026-08-01", "Organic", 5150, 3310, 2250, 879],
+          ["2026-08-01", "Referral", 1500, 1110, 830, 360],
+          ["2026-09-01", "Paid Search", 11900, 5250, 1940, 510],
+          ["2026-09-01", "Organic", 5900, 3775, 2610, 1024],
+          ["2026-09-01", "Referral", 1620, 1200, 921, 411],
+          ["2026-10-01", "Paid Search", 12300, 5180, 1820, 505],
+          ["2026-10-01", "Organic", 6500, 4170, 2980, 1180],
+          ["2026-10-01", "Referral", 1890, 1400, 1090, 523]
+        ],
+        "measures": [
+          { "name": "Visitors", "expression": "SUM('Funnel'[Visited])", "format": "#,##0" },
+          { "name": "Sign-ups", "expression": "SUM('Funnel'[SignedUp])", "format": "#,##0" },
+          { "name": "Activations", "expression": "SUM('Funnel'[Activated])", "format": "#,##0" },
+          { "name": "Paying Users", "expression": "SUM('Funnel'[Paid])", "format": "#,##0" },
+          { "name": "Overall Conversion", "expression": "DIVIDE([Paying Users], [Visitors])", "format": "0.0%" },
+          { "name": "Activation Conversion", "expression": "DIVIDE([Activations], [Sign-ups])", "format": "0.0%" },
+          { "name": "Users at Stage", "expression": "SWITCH(SELECTEDVALUE('Funnel Stages'[Step]), 1, [Visitors], 2, [Sign-ups], 3, [Activations], 4, [Paying Users])", "format": "#,##0" },
+          { "name": "Previous Stage Users", "expression": "SWITCH(SELECTEDVALUE('Funnel Stages'[Step]), 2, [Visitors], 3, [Sign-ups], 4, [Activations])", "format": "#,##0" },
+          { "name": "Users Lost", "expression": "IF(NOT ISBLANK([Previous Stage Users]), [Previous Stage Users] - [Users at Stage])", "format": "#,##0" },
+          { "name": "Stage Conversion", "expression": "DIVIDE([Users at Stage], [Previous Stage Users])", "format": "0.0%" },
+          { "name": "Entry Conversion", "expression": "DIVIDE([Users at Stage], [Visitors])", "format": "0.0%" }
+        ]
+      },
+      {
+        "name": "Funnel Stages",
+        "columns": [
+          { "name": "Step", "type": "int64", "description": "Step number in the fixed onboarding journey." },
+          { "name": "Stage", "type": "string", "description": "Ordered stage label." }
+        ],
+        "rows": [
+          [1, "01 Visited"],
+          [2, "02 Signed up"],
+          [3, "03 Activated"],
+          [4, "04 Paid"]
+        ]
+      }
+    ] },
+    "pages": [
+      {
+        "title": "Where does onboarding lose users?", "displayName": "Funnel", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Where does onboarding lose users?", "fontSize": 30, "color": "#332B24", "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Follow completed cohorts from their first visit to payment. Compare lost users and conversion at every transition.", "fontSize": 12, "color": "#332B24", "bold": false, "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Acquisition channel", "altText": "Filter the funnel to acquisitions from the selected channels.", "field": "Funnel[Channel]", "slicerMode": "Dropdown", "x": 32, "y": 122, "width": 237, "height": 94 },
+          { "type": "card", "title": "Unique entrants", "altText": "Unique eligible entrants across selected completed cohorts.", "values": ["Funnel[Visitors]"], "x": 289, "y": 122, "width": 315, "height": 94 },
+          { "type": "card", "title": "Reached payment", "altText": "Entrants who completed every step through payment in the defined window.", "values": ["Funnel[Paying Users]"], "x": 624, "y": 122, "width": 300, "height": 94 },
+          { "type": "card", "title": "Visit to payment", "altText": "Paying users divided by entrants for completed cohorts.", "values": ["Funnel[Overall Conversion]"], "x": 944, "y": 122, "width": 304, "height": 94 },
+          { "type": "bar", "title": "Users remaining at each stage", "altText": "Unique user counts in journey order. Later stages are subsets of earlier stages.", "category": "Funnel Stages[Stage]", "values": ["Funnel[Users at Stage]"], "sort": { "field": "Funnel Stages[Stage]", "direction": "asc" }, "dataLabels": true, "x": 32, "y": 236, "width": 564, "height": 392 },
+          { "type": "matrix", "title": "Loss and conversion by stage", "altText": "Lost users are measured from the previous stage. Entry conversion is measured from the initial visit.", "rows": ["Funnel Stages[Stage]"], "values": ["Funnel[Users Lost]", "Funnel[Stage Conversion]", "Funnel[Entry Conversion]"], "x": 616, "y": 236, "width": 632, "height": 392 },
+          { "type": "textbox", "text": "Stage conversion uses the preceding step. Entry conversion uses all eligible visitors. The entry stage has no preceding step.", "fontSize": 12, "color": "#332B24", "bold": false, "x": 32, "y": 648, "width": 1216, "height": 40 }
+        ]
+      },
+      {
+        "title": "Which channels turn visits into payments?", "displayName": "Channel review", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Which channels turn visits into payments?", "fontSize": 30, "color": "#332B24", "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Compare channel outcomes on the same window and check whether conversion changed across entry cohorts.", "fontSize": 12, "color": "#332B24", "bold": false, "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Acquisition channel", "altText": "Compare selected acquisition channels or view the total.", "field": "Funnel[Channel]", "slicerMode": "Dropdown", "x": 32, "y": 122, "width": 245, "height": 87 },
+          { "type": "line", "title": "Conversion by entry cohort", "altText": "Visit-to-payment and sign-up-to-activation conversion by completed entry cohort.", "category": "Funnel[CohortStart]", "values": ["Funnel[Overall Conversion]", "Funnel[Activation Conversion]"], "legend": true, "sort": { "field": "Funnel[CohortStart]", "direction": "asc" }, "x": 32, "y": 229, "width": 1216, "height": 229 },
+          { "type": "matrix", "title": "Volume and conversion by channel", "altText": "Entrants, paying users and both conversion rates for each acquisition channel.", "rows": ["Funnel[Channel]"], "values": ["Funnel[Visitors]", "Funnel[Paying Users]", "Funnel[Overall Conversion]", "Funnel[Activation Conversion]"], "x": 32, "y": 478, "width": 1216, "height": 210 }
+        ]
+      }
+    ]
+  }
+}

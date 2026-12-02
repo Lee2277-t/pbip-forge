@@ -1,0 +1,95 @@
+{
+  "description": "Rank signed spending variances, then review the periods and cost centers behind them.",
+  "table": "Costs",
+  "input": {
+    "rowGrain": "One period start, department and cost center.",
+    "notes": "Use the same currency and period for budget and actual cost. Include both values for every cost center in scope.",
+    "csvExample": "examples/template-inputs/budget-variance.csv",
+    "batchExample": "examples/template-inputs/budget-variance.json"
+  },
+  "spec": {
+    "name": "Budget Variance Review",
+    "theme": {
+      "name": "Budget Review",
+      "dataColors": ["#8D391F", "#425C86", "#315F55", "#734867"],
+      "background": "#F8F3ED",
+      "foreground": "#382A25",
+      "tableAccent": "#863C28",
+      "visualStyles": {
+        "page": { "*": { "background": [{ "color": { "solid": { "color": "#F8F3ED" } }, "transparency": 0 }] } },
+        "*": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#FFFFFF" } }, "transparency": 0 }], "title": [{ "fontFamily": "Segoe UI", "fontSize": 13, "fontColor": { "solid": { "color": "#382A25" } }, "bold": true, "heading": "Heading2" }] } },
+        "textbox": { "*": { "background": [{ "show": false }] } },
+        "cardVisual": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#F6E7DF" } }, "transparency": 0 }], "value": [{ "fontFamily": "Segoe UI", "fontSize": 30, "fontColor": { "solid": { "color": "#863C28" } }, "bold": true }], "label": [{ "show": false }], "layout": [{ "backgroundShow": false }] } },
+        "lineChart": { "*": { "lineStyles": [{ "showMarker": true }] } },
+        "pivotTable": { "*": { "columnHeaders": [{ "backColor": { "solid": { "color": "#F8F3ED" } }, "fontColor": { "solid": { "color": "#382A25" } }, "bold": true, "wordWrap": true }], "rowHeaders": [{ "fontColor": { "solid": { "color": "#382A25" } }, "showExpandCollapseButtons": true }], "values": [{ "backColorPrimary": { "solid": { "color": "#FFFFFF" } }, "backColorSecondary": { "solid": { "color": "#F4F7F8" } }, "fontColor": { "solid": { "color": "#382A25" } } }], "grid": [{ "rowPadding": 8, "gridVertical": false }] } }
+      }
+    },
+    "model": {
+      "tables": [{
+        "name": "Costs",
+        "columns": [
+          { "name": "Period", "type": "date" }, { "name": "Department", "type": "string" }, { "name": "CostCenter", "type": "string" },
+          { "name": "Budget", "type": "double", "format": "#,##0.00", "description": "Planned cost by period, department and cost center." },
+          { "name": "Actual", "type": "double", "format": "#,##0.00", "description": "Actual cost at the same grain and in the same currency as Budget." }
+        ],
+        "rows": [
+          ["2026-01-01", "Technology", "Cloud", 21700, 22160], ["2026-01-01", "Technology", "Business systems", 8300, 7620],
+          ["2026-01-01", "Operations", "Facilities", 28200, 27960], ["2026-01-01", "Operations", "Logistics", 17500, 16450],
+          ["2026-01-01", "Commercial", "Events", 12400, 11510], ["2026-01-01", "Commercial", "Media", 10900, 10500],
+          ["2026-01-01", "People", "Recruiting", 7900, 8480], ["2026-01-01", "People", "Training", 6200, 5850],
+          ["2026-02-01", "Technology", "Cloud", 21830, 22610], ["2026-02-01", "Technology", "Business systems", 8430, 8710],
+          ["2026-02-01", "Operations", "Facilities", 28330, 30070], ["2026-02-01", "Operations", "Logistics", 17630, 18310],
+          ["2026-02-01", "Commercial", "Events", 12530, 12980], ["2026-02-01", "Commercial", "Media", 11030, 10750],
+          ["2026-02-01", "People", "Recruiting", 8030, 7570], ["2026-02-01", "People", "Training", 6330, 5700],
+          ["2026-03-01", "Technology", "Cloud", 21960, 25360], ["2026-03-01", "Technology", "Business systems", 8560, 9100],
+          ["2026-03-01", "Operations", "Facilities", 28460, 27560], ["2026-03-01", "Operations", "Logistics", 17760, 18700],
+          ["2026-03-01", "Commercial", "Events", 12660, 11560], ["2026-03-01", "Commercial", "Media", 11160, 10610],
+          ["2026-03-01", "People", "Recruiting", 8160, 7590], ["2026-03-01", "People", "Training", 6460, 6580],
+          ["2026-04-01", "Technology", "Cloud", 22090, 23300], ["2026-04-01", "Technology", "Business systems", 8690, 9140],
+          ["2026-04-01", "Operations", "Facilities", 28590, 28080], ["2026-04-01", "Operations", "Logistics", 17890, 19270],
+          ["2026-04-01", "Commercial", "Events", 12790, 12310], ["2026-04-01", "Commercial", "Media", 11290, 11630],
+          ["2026-04-01", "People", "Recruiting", 8290, 8560], ["2026-04-01", "People", "Training", 6590, 7070],
+          ["2026-05-01", "Technology", "Cloud", 22220, 23870], ["2026-05-01", "Technology", "Business systems", 8820, 10010],
+          ["2026-05-01", "Operations", "Facilities", 28720, 29240], ["2026-05-01", "Operations", "Logistics", 18020, 17790],
+          ["2026-05-01", "Commercial", "Events", 12920, 12670], ["2026-05-01", "Commercial", "Media", 11420, 10580],
+          ["2026-05-01", "People", "Recruiting", 8420, 8840], ["2026-05-01", "People", "Training", 6720, 6440],
+          ["2026-06-01", "Technology", "Cloud", 22350, 23630], ["2026-06-01", "Technology", "Business systems", 8950, 9310],
+          ["2026-06-01", "Operations", "Facilities", 28850, 29190], ["2026-06-01", "Operations", "Logistics", 18150, 18340],
+          ["2026-06-01", "Commercial", "Events", 13050, 12270], ["2026-06-01", "Commercial", "Media", 11550, 11300],
+          ["2026-06-01", "People", "Recruiting", 8550, 8310], ["2026-06-01", "People", "Training", 6850, 6930]
+        ],
+        "measures": [
+          { "name": "Planned Cost", "expression": "SUM('Costs'[Budget])", "format": "#,##0.00" },
+          { "name": "Actual Cost", "expression": "SUM('Costs'[Actual])", "format": "#,##0.00" },
+          { "name": "Variance Percent", "expression": "DIVIDE([Over Budget], [Planned Cost])", "format": "0.0%" },
+          { "name": "Over Budget", "expression": "[Actual Cost] - [Planned Cost]", "format": "+#,##0;-#,##0;0" }
+        ]
+      }]
+    },
+    "pages": [
+      {
+        "title": "Where spending diverges from budget", "displayName": "Budget summary", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Where spending diverges from budget", "fontFamily": "Segoe UI", "color": "#382A25", "fontSize": 32, "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Variance is actual cost minus budget. Positive values indicate spending above budget.", "color": "#382A25", "fontSize": 12, "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "card", "title": "Net variance", "values": ["Costs[Over Budget]"], "altText": "Actual cost minus planned cost across departments.", "x": 32, "y": 122, "width": 348, "height": 108 },
+          { "type": "card", "title": "Variance rate", "values": ["Costs[Variance Percent]"], "altText": "Net variance divided by planned cost.", "x": 400, "y": 122, "width": 236, "height": 108 },
+          { "type": "card", "title": "Actual cost", "values": ["Costs[Actual Cost]"], "altText": "Total cost incurred in the reporting currency.", "x": 656, "y": 122, "width": 286, "height": 108 },
+          { "type": "card", "title": "Planned cost", "values": ["Costs[Planned Cost]"], "altText": "Total budget for the same periods and reporting currency.", "x": 962, "y": 122, "width": 286, "height": 108 },
+          { "type": "bar", "title": "Signed variance by department", "category": "Costs[Department]", "values": ["Costs[Over Budget]"], "altText": "Ranks actual minus budget by department. Bars on opposite sides of zero distinguish overspend and underspend.", "sort": "desc", "dataLabels": true, "x": 32, "y": 252, "width": 714, "height": 436 },
+          { "type": "line", "title": "Actual and planned cost by period", "category": "Costs[Period]", "values": ["Costs[Actual Cost]", "Costs[Planned Cost]"], "altText": "Compares actual and planned spending over the same time periods.", "sort": { "field": "Costs[Period]", "direction": "asc" }, "legend": true, "x": 770, "y": 252, "width": 478, "height": 436 }
+        ]
+      },
+      {
+        "title": "Trace the variance to cost centers", "displayName": "Variance drivers", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Trace the variance to cost centers", "fontFamily": "Segoe UI", "color": "#382A25", "fontSize": 32, "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Choose a department or cost center. Expand the matrix to see the variance for each period.", "color": "#382A25", "fontSize": 12, "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Department", "field": "Costs[Department]", "slicerMode": "Dropdown", "altText": "Limit the review to selected departments.", "x": 32, "y": 122, "width": 256, "height": 88 },
+          { "type": "slicer", "title": "Cost center", "field": "Costs[CostCenter]", "slicerMode": "Dropdown", "altText": "Limit the review to selected cost centers.", "x": 308, "y": 122, "width": 256, "height": 88 },
+          { "type": "matrix", "title": "Cost center and period detail", "rows": ["Costs[Department]", "Costs[CostCenter]", "Costs[Period]"], "values": ["Costs[Actual Cost]", "Costs[Planned Cost]", "Costs[Over Budget]", "Costs[Variance Percent]"], "altText": "Expand departments, cost centers and periods to compare actual, plan, variance and variance rate.", "x": 32, "y": 232, "width": 1216, "height": 456 }
+        ]
+      }
+    ]
+  }
+}

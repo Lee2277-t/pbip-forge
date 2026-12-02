@@ -4,8 +4,13 @@ import { buildProject, ForgeError } from '../src/forge.mjs'
 import { HELP } from '../src/help.mjs'
 import { validateProject } from '../src/inspect.mjs'
 import { openInPowerBi } from '../src/desktop.mjs'
+import { creationInput, templateCatalog, templateParameters } from '../src/templates.mjs'
+import { buildRetention, retentionTool } from '../src/retention.mjs'
+import { compareOutput, compareOutputTool, verifyOutput, verifyOutputTool } from '../src/receipt.mjs'
+import { VERSION } from '../src/version.mjs'
+import { batchTool, runBatchTool } from '../src/batch.mjs'
 
-const SERVER_INFO = { name: 'pbip-forge', version: '1.0.1' }
+const SERVER_INFO = { name: 'pbip-forge', version: VERSION }
 const SUPPORTED_PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18']
 
 const CREATE_TOOL = {
@@ -24,6 +29,8 @@ const CREATE_TOOL = {
         type: 'string',
         description: 'Absolute path to a JSON spec file. Either spec or specPath is required.',
       },
+      templateId: { type: 'string', description: 'Built-in template ID. Discover IDs with powerbi_templates.' },
+      sample: { type: 'boolean', description: 'Set true to explicitly generate the selected template with its demo rows.' },
       outputDir: {
         type: 'string',
         description: 'Output directory (absolute recommended) or a path ending in .pbip. Defaults to the spec file directory, then the server working directory.',
@@ -56,9 +63,16 @@ const HELP_TOOL = {
   },
 }
 
+const TEMPLATE_TOOL = {
+  name: 'powerbi_templates',
+  description: 'List or inspect built-in report templates, including page names, required CSV fields, row grain, and runnable input examples. Read-only.',
+  inputSchema: templateParameters,
+  annotations: { readOnlyHint: true },
+}
+
 const VALIDATE_TOOL = {
   name: 'powerbi_validate',
-  description: 'Validate an existing .pbip project: report structure, page/visual files, and TMDL parsing when Power BI Desktop is installed.',
+  description: 'Validate an existing .pbip project, including report files and visual field bindings when a TMDL serializer is available.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -82,7 +96,7 @@ const OPEN_TOOL = {
   },
 }
 
-const TOOLS = [CREATE_TOOL, HELP_TOOL, VALIDATE_TOOL, OPEN_TOOL]
+const TOOLS = [CREATE_TOOL, HELP_TOOL, TEMPLATE_TOOL, batchTool, retentionTool, VALIDATE_TOOL, verifyOutputTool, compareOutputTool, OPEN_TOOL]
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`)
@@ -106,13 +120,43 @@ function textResult(value, isError = false) {
 
 async function callTool(name, args = {}) {
   if (name === 'powerbi_help') return textResult(HELP)
+  if (name === batchTool.name) {
+    const result = await runBatchTool(args)
+    return textResult(result, !result.ok)
+  }
+  if (name === compareOutputTool.name) {
+    const result = await compareOutput(args)
+    return textResult(result, !result.ok)
+  }
+  if (name === verifyOutputTool.name) {
+    try {
+      const result = await verifyOutput(args.outputDir)
+      return textResult(result, !result.ok)
+    } catch (error) {
+      return textResult({ ok: false, error: error.message }, true)
+    }
+  }
+  if (name === retentionTool.name) {
+    try {
+      return textResult(await buildRetention(args))
+    } catch (error) {
+      return textResult({ ok: false, error: error.message, details: error.details ?? [] }, true)
+    }
+  }
+  if (name === 'powerbi_templates') {
+    try {
+      return textResult(await templateCatalog(args.id))
+    } catch (error) {
+      return textResult({ ok: false, error: error.message }, true)
+    }
+  }
   if (name === 'powerbi_create') {
-    if (!args.spec && !args.specPath) {
-      return textResult('Provide either "spec" or "specPath". Call powerbi_help for the spec reference.', true)
+    if (!args.spec && !args.specPath && !args.templateId) {
+      return textResult('Provide "spec", "specPath", or a template ID with sample enabled.', true)
     }
     try {
       const result = await buildProject(
-        { spec: args.spec, specPath: args.specPath },
+        await creationInput(args),
         {
           outputDir: args.outputDir,
           overwrite: args.overwrite,

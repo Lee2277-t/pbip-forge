@@ -1,0 +1,91 @@
+{
+  "description": "Prioritize supplier quality by reported defects and production downtime, with volume-adjusted comparisons where matched unit volumes exist.",
+  "table": "Quality",
+  "input": {
+    "rowGrain": "One period start, supplier and receiving plant.",
+    "notes": "Defects is a reported count. Leave ObservedUnits and DowntimeMinutes blank when unknown. A known downtime of zero is 0. If supplied, observed units must be positive and cover the same defect observations.",
+    "csvExample": "examples/template-inputs/supplier-quality.csv",
+    "batchExample": "examples/template-inputs/supplier-quality.json"
+  },
+  "spec": {
+    "name": "Supplier Quality Review",
+    "theme": {
+      "name": "Supplier Quality Review",
+      "background": "#F2F4EB",
+      "foreground": "#202C23",
+      "tableAccent": "#436039",
+      "dataColors": ["#4C6C3D", "#955328", "#345D78", "#724B6F"],
+      "visualStyles": {
+        "page": { "*": { "background": [{ "color": { "solid": { "color": "#F2F4EB" } }, "transparency": 0 }] } },
+        "*": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#FFFFFF" } }, "transparency": 0 }], "title": [{ "fontFamily": "Segoe UI", "fontSize": 13, "fontColor": { "solid": { "color": "#202C23" } }, "bold": true, "heading": "Heading2" }] } },
+        "textbox": { "*": { "background": [{ "show": false }] } },
+        "cardVisual": { "*": { "background": [{ "show": true, "color": { "solid": { "color": "#E4EAD8" } }, "transparency": 0 }], "value": [{ "fontFamily": "Segoe UI", "fontSize": 28, "fontColor": { "solid": { "color": "#436039" } }, "bold": true }], "label": [{ "show": false }], "layout": [{ "backgroundShow": false }] } },
+        "lineChart": { "*": { "lineStyles": [{ "showMarker": true }] } },
+        "pivotTable": { "*": { "columnHeaders": [{ "autoSizeColumnWidth": true, "columnAdjustment": "growToFit", "backColor": { "solid": { "color": "#F2F4EB" } }, "fontColor": { "solid": { "color": "#202C23" } }, "wordWrap": true, "bold": true }], "rowHeaders": [{ "fontColor": { "solid": { "color": "#202C23" } }, "showExpandCollapseButtons": true }], "grid": [{ "rowPadding": 8, "gridVertical": false }] } }
+      }
+    },
+    "model": {
+      "tables": [{
+        "name": "Quality",
+        "columns": [
+          { "name": "Period", "type": "date", "format": "MMM d, yyyy", "description": "Start date of the observation period, using one grain across the file." },
+          { "name": "Supplier", "type": "string", "description": "Stable supplier name or identifier." },
+          { "name": "Plant", "type": "string", "description": "Receiving plant for this supplier's observations." },
+          { "name": "Defects", "type": "int64", "description": "Nonnegative count of distinct reported defects. Multiple defects per unit are allowed." },
+          { "name": "ObservedUnits", "type": "int64", "description": "Optional positive unit count underlying this row's defect count. Leave blank if the matching denominator is unknown." },
+          { "name": "DowntimeMinutes", "type": "double", "description": "Optional minutes of downtime attributable to this supplier and plant. Use zero for known no downtime and leave blank when unreported." }
+        ],
+        "rows": [
+          ["2026-06-01", "Atlas", "North", 106, 15400, 130], ["2026-06-01", "Atlas", "East", 54, 9700, 0],
+          ["2026-06-01", "Beacon", "North", 28, 3900, 920], ["2026-06-01", "Beacon", "East", 17, 4100, 470],
+          ["2026-06-01", "Harbor", "East", 38, null, null], ["2026-06-01", "Ridge", "North", 23, 1150, 75],
+          ["2026-07-01", "Atlas", "North", 116, 16000, 178], ["2026-07-01", "Atlas", "East", 66, 10200, 0],
+          ["2026-07-01", "Beacon", "North", 33, 4250, 1480], ["2026-07-01", "Beacon", "East", 19, 4150, 510],
+          ["2026-07-01", "Harbor", "East", 46, 8200, null], ["2026-07-01", "Ridge", "North", 38, 1430, 95],
+          ["2026-08-01", "Atlas", "North", 103, 16800, 121], ["2026-08-01", "Atlas", "East", 62, 10500, 45],
+          ["2026-08-01", "Beacon", "North", 25, 4410, 650], ["2026-08-01", "Beacon", "East", 14, 4200, 390],
+          ["2026-08-01", "Harbor", "East", 18, null, 60], ["2026-08-01", "Ridge", "North", 30, 1400, 0]
+        ],
+        "measures": [
+          { "name": "Reported Defects", "expression": "SUM('Quality'[Defects])", "format": "#,##0" },
+          { "name": "Downtime Hours", "expression": "DIVIDE(SUM('Quality'[DowntimeMinutes]), 60)", "format": "#,##0.0" },
+          { "name": "Downtime Coverage", "expression": "DIVIDE(COALESCE(COUNT('Quality'[DowntimeMinutes]), 0), COUNTROWS('Quality'))", "format": "0.0%" },
+          { "name": "Volume Coverage", "expression": "DIVIDE(COALESCE(COUNT('Quality'[ObservedUnits]), 0), COUNTROWS('Quality'))", "format": "0.0%" },
+          { "name": "Observed Units", "expression": "SUM('Quality'[ObservedUnits])", "format": "#,##0" },
+          { "name": "Measured Defects", "expression": "CALCULATE([Reported Defects], KEEPFILTERS('Quality'[ObservedUnits] > 0))", "format": "#,##0" },
+          { "name": "Defects per 1,000", "expression": "DIVIDE([Measured Defects] * 1000, [Observed Units])", "format": "0.0" }
+        ]
+      }]
+    },
+    "pages": [
+      {
+        "title": "Which suppliers need attention first?", "displayName": "Impact and defects", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Which suppliers need attention first?", "fontSize": 30, "color": "#202C23", "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Compare reported defects with production downtime. Use reporting coverage to judge how much of the impact you can see.", "fontSize": 12, "color": "#202C23", "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Receiving plant", "field": "Quality[Plant]", "slicerMode": "Dropdown", "altText": "Filter defects and downtime to selected receiving plants.", "x": 32, "y": 124, "width": 234, "height": 100 },
+          { "type": "card", "title": "Reported defects", "values": ["Quality[Reported Defects]"], "altText": "Count of all reported defects in the selection.", "x": 284, "y": 124, "width": 294, "height": 100 },
+          { "type": "card", "title": "Recorded downtime (h)", "values": ["Quality[Downtime Hours]"], "altText": "Recorded minutes of supplier-attributed downtime divided by sixty.", "x": 596, "y": 124, "width": 321, "height": 100 },
+          { "type": "card", "title": "Downtime reporting coverage", "values": ["Quality[Downtime Coverage]"], "altText": "Share of input rows with a recorded downtime value. Known zero downtime counts as reported.", "x": 935, "y": 124, "width": 313, "height": 100 },
+          { "type": "bar", "title": "Supplier downtime (hours)", "category": "Quality[Supplier]", "values": ["Quality[Downtime Hours]"], "sort": "desc", "dataLabels": true, "altText": "Ranks suppliers by recorded downtime. Unknown downtime does not create a zero value.", "x": 32, "y": 244, "width": 650, "height": 393 },
+          { "type": "bar", "title": "Reported defects by supplier", "category": "Quality[Supplier]", "values": ["Quality[Reported Defects]"], "sort": "desc", "dataLabels": true, "altText": "Ranks suppliers by absolute defect count, independent of inspection volume.", "x": 702, "y": 244, "width": 546, "height": 393 },
+          { "type": "textbox", "text": "Use downtime to prioritize production impact. Use the inspection detail to compare defects against comparable volume.", "fontSize": 12, "color": "#202C23", "x": 32, "y": 651, "width": 1216, "height": 37 }
+        ]
+      },
+      {
+        "title": "Where is the quality problem concentrated?", "displayName": "Inspection detail", "hideTitleVisual": true,
+        "visuals": [
+          { "type": "textbox", "text": "Where is the quality problem concentrated?", "fontSize": 30, "color": "#202C23", "bold": true, "x": 32, "y": 12, "width": 1216, "height": 66 },
+          { "type": "textbox", "text": "Filter by plant or supplier. Compare defects per 1,000 units only where the matching unit volume is available.", "fontSize": 12, "color": "#202C23", "x": 32, "y": 81, "width": 1216, "height": 36 },
+          { "type": "slicer", "title": "Supplier", "field": "Quality[Supplier]", "slicerMode": "Dropdown", "altText": "Limit the inspection detail and downtime trend to selected suppliers.", "x": 32, "y": 124, "width": 265, "height": 94 },
+          { "type": "slicer", "title": "Receiving plant", "field": "Quality[Plant]", "slicerMode": "Dropdown", "altText": "Filter the report to selected receiving plants.", "x": 315, "y": 124, "width": 228, "height": 94 },
+          { "type": "card", "title": "Unit volume coverage", "values": ["Quality[Volume Coverage]"], "altText": "Share of input rows with a known unit denominator. The normalized measure only uses those rows.", "x": 561, "y": 124, "width": 339, "height": 94 },
+          { "type": "card", "title": "Defects per 1,000 units", "values": ["Quality[Defects per 1,000]"], "altText": "Defects on rows with unit volume divided by observed units, multiplied by one thousand.", "x": 918, "y": 124, "width": 330, "height": 94 },
+          { "type": "matrix", "title": "Defect, volume and impact by supplier and plant", "rows": ["Quality[Supplier]", "Quality[Plant]"], "values": ["Quality[Reported Defects]", "Quality[Measured Defects]", "Quality[Observed Units]", "Quality[Defects per 1,000]", "Quality[Downtime Hours]"], "altText": "Expand suppliers to inspect receiving plants. Measured defects and observed units are the numerator and denominator for defects per thousand.", "x": 32, "y": 238, "width": 800, "height": 450 },
+          { "type": "line", "title": "Recorded downtime by period", "category": "Quality[Period]", "values": ["Quality[Downtime Hours]"], "sort": { "field": "Quality[Period]", "direction": "asc" }, "altText": "Recorded downtime hours by observation period for the selected suppliers and plants.", "x": 852, "y": 238, "width": 396, "height": 327 },
+          { "type": "textbox", "text": "Blank downtime is unreported. Zero means no downtime.", "fontSize": 12, "color": "#202C23", "x": 852, "y": 583, "width": 396, "height": 86 }
+        ]
+      }
+    ]
+  }
+}
