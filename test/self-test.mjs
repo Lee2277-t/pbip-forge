@@ -295,6 +295,50 @@ try {
     )
   })
 
+  await check('direct CSV builds use source headers and reject ambiguous values before writing', async () => {
+    const directory = path.join(workDir, 'direct CSV')
+    await fs.mkdir(directory)
+    const csv = path.join(directory, 'export.csv')
+    const specPath = path.join(directory, 'spec.json')
+    const columns = [{ name: 'Region', sourceName: '营业区', type: 'string' }, { name: 'Channel', type: 'string' }, { name: 'Revenue', type: 'double' }]
+    const fromCsv = { name: 'Sales', csv, columns, header: true }
+    const setSpec = table => fs.writeFile(specPath, JSON.stringify({ name: 'Direct CSV', model: { tables: [table] } }))
+    const run = output => exec(process.execPath, [cli, 'build', specPath, '--output', output, '--no-validate', '--json'], { cwd: directory })
+    const model = async output => {
+      const { modelDir } = JSON.parse((await run(output)).stdout)
+      return fs.readFile(path.join(modelDir, 'definition', 'tables', 'Sales.tmdl'), 'utf8')
+    }
+
+    await setSpec(fromCsv)
+    const header = 'Channel; 营业区 ;Notes;Revenue\r\n'
+    await fs.writeFile(csv, '\uFEFF' + header + 'Direct;华北;skip;"1,250.50"\r\n')
+    assert.match(await model('mapped'), /\{"华北", "Direct", 1250\.5\}/)
+    await setSpec({ ...fromCsv, header: undefined })
+    assert.match(await model('inferred-header'), /\{"华北", "Direct", 1250\.5\}/)
+    await setSpec({ ...fromCsv, header: false })
+    await fs.writeFile(csv, '华北\tDirect\t1250.5\r\n')
+    assert.match(await model('no-header'), /\{"华北", "Direct", 1250\.5\}/)
+
+    await setSpec(fromCsv)
+    const invalid = [
+      [header + 'Direct;华北;skip;12,50\r\n', 'csv-cell-type', 2, 'Revenue'],
+      ['Channel;营业区;营业区;Revenue\r\nDirect;华北;华南;50\r\n', 'csv-map-ambiguous-source', 1, 'Region'],
+      [header + 'Direct;华北;"multiple\r\nlines";25\r\nDirect;华南;missing\r\n', 'csv-row-width', 4, undefined],
+      [header + 'Direct;华北;"unclosed;25', 'csv-syntax', 2, undefined],
+      [Buffer.from(header + 'Direct;华北;skip;25\r\n', 'utf16le'), 'csv-encoding', undefined, undefined],
+    ]
+    for (const [contents, code, line, column] of invalid) {
+      await fs.writeFile(csv, contents)
+      await assert.rejects(run('must-not-write'), error => {
+        assert.equal(error.code, 1)
+        const [issue] = JSON.parse(error.stdout).details
+        assert.deepEqual([issue.code, issue.line, issue.column], [code, line, column])
+        return true
+      })
+      await assert.rejects(fs.access(path.join(directory, 'must-not-write')), { code: 'ENOENT' })
+    }
+  })
+
   await check('handles names with spaces and quotes', async () => {
     const odd = {
       name: "Manager's Report",
@@ -460,7 +504,7 @@ try {
 
     const northHeader = 'Memo;\u5355\u6570;Target;Region;Date;\u5b9e\u9645\u6536\u5165;Channel\r\n'
     const northRow = '"PRIVATE UNUSED\r\nEXPORT NOTE";2;130;North;2026-02-01;123.5;Direct\r\n'
-    await write('export-north.csv', northHeader + northRow)
+    await write('export-north.csv', Buffer.from('\uFEFF' + northHeader + northRow, 'utf16le'))
     await write('export-south.csv', 'Channel,Region,Date,Revenue,Orders,Target,Source\nRetail,South,2026-02-01,50,3,70,Audit Only\n')
     const north = { id: 'north', csv: 'export-north.csv', columnMap: { Revenue: '\u5b9e\u9645\u6536\u5165', Orders: '\u5355\u6570' } }
     const south = { id: 'south', csv: 'export-south.csv', columnMap: {} }
@@ -1275,6 +1319,10 @@ try {
     const baseline = await run('retention', 'standard.csv', ...options, '--output', 'standard', ...strict)
     const exported = await run('retention', 'export.csv', ...mapped, '--output', 'mapped', ...strict)
     assert.deepEqual(await fs.readFile(exported.csv), await fs.readFile(baseline.csv))
+    const tsv = '\uFEFFUserId\tEventDate\tChannel\r\nuser-a\t2026-02-02\tEmail, Owned\r\nuser-a\t2026-02-09\tEmail, Owned\r\n'
+    await fs.writeFile(file('unicode.txt'), Buffer.from(tsv, 'utf16le').swap16())
+    const unicode = await run('retention', 'unicode.txt', ...options, '--output', 'unicode', ...strict)
+    assert.deepEqual(await fs.readFile(unicode.csv), await fs.readFile(baseline.csv))
     const diff = await run('compare-output', 'standard', 'mapped', '--expect-data-only')
     assert.equal(diff.inputs.length, 1)
     assert.deepEqual(diff.files, [])

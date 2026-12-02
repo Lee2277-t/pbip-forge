@@ -284,7 +284,7 @@ node bin/pbip-forge.mjs batch examples/regional-sales-batch.json --output region
 ## 数据源
 
 - `rows`：内联数组（数组或对象），适合中小数据/演示
-- `csv`：读取 UTF-8 CSV，自动识别表头和类型
+- `csv`：读取 UTF-8 或带 BOM 的 UTF-16 分隔文本。指定 `header: true` 后按表头匹配模型列，可用 `sourceName` 接入不同的源表头。
 - `excel`：读取 `.xlsx/.xlsm`（需要 Python + openpyxl）
 - `expression`：原生 Power Query M，适合 SQL/API/大数据
 - `mode: "directQuery"`：生成 DirectQuery 分区
@@ -395,7 +395,7 @@ Use `compare-output` with successive deliveries to review changes to business ke
 - **CLI** — `node bin/pbip-forge.mjs build examples/sales-dashboard.json --output ./out --json`
 - **MCP** — `node mcp/server.mjs`; per-client setup in [`platforms/`](platforms/).
 
-**Data sources:** inline rows, CSV (UTF-8), Excel (needs Python + openpyxl), or native Power Query M. `mode: "directQuery"` emits a DirectQuery partition.
+**Data sources:** inline rows, delimited text (UTF-8 or BOM-marked UTF-16), Excel (needs Python + openpyxl), or native Power Query M. `mode: "directQuery"` emits a DirectQuery partition.
 
 **Headless by default.** Generation and validation never open a Power BI window; only `powerbi_open` / `pbip-forge open` launches Desktop, and `PBIP_FORGE_HEADLESS=1` blocks even that.
 

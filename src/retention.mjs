@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import path from 'node:path'
 import { buildBatch, requireNewDirectory } from './batch.mjs'
 import { mapCsvColumns } from './csv-column-map.mjs'
-import { dateToIso, INLINE_ROW_LIMIT, parseDateValue, parseDelimited } from './data.mjs'
+import { dateToIso, INLINE_ROW_LIMIT, parseCsv, parseDateValue } from './data.mjs'
 import { templateCatalog } from './templates.mjs'
 import { RECEIPT_FILE, writeBuildReceipt } from './receipt.mjs'
 import { ForgeError, isObject, writeJson } from './util.mjs'
@@ -35,14 +35,8 @@ function invalid(line, column, message, detail = {}) {
 
 async function aggregate(eventsPath, from, before, columnMap) {
   const bytes = await readFile(eventsPath)
-  let text
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    throw new ForgeError('Event CSV must be valid UTF-8')
-  }
   const hasMap = columnMap !== undefined
-  const { rows, lineNumbers } = parseDelimited(text, hasMap ? undefined : ',', { strict: true })
+  const { rows, lineNumbers } = parseCsv(bytes)
   const headers = rows[0] ?? []
   let positions
   let columns, ignoredHeaders
@@ -182,7 +176,7 @@ export const retentionTool = {
   inputSchema: {
     type: 'object',
     properties: {
-      eventsPath: { type: 'string', description: 'Absolute path to a UTF-8 event CSV. Include earlier events if available to identify users who entered before cohortFrom.' },
+      eventsPath: { type: 'string', description: 'Absolute path to a delimited event file (UTF-8 or BOM-marked UTF-16). Include earlier events to identify users who entered before cohortFrom.' },
       columnMap: { type: 'object', additionalProperties: { type: 'string' },
         description: 'Optional mapping from UserId, EventDate and Channel to source headers. Extra source fields are ignored when supplied.' },
       cohortFrom: { type: 'string', description: 'First cohort Monday (YYYY-MM-DD).' },

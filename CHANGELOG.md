@@ -10,6 +10,7 @@
 - A release asset build that packages committed source and seven synthetic starter reports.
 - Project replacement stages and validates the new files before touching the previous project. A failure during publication restores the previous files, and concurrent Forge builds cannot interleave their output.
 - Batch and retention tools reject unknown request options, including a misspelled `dryRun`, before creating output.
+- Direct CSV builds bind declared columns by header name and reject malformed rows or ambiguous typed values. All CSV entry points accept UTF-8 and BOM-marked UTF-16, including tab-separated exports.
 
 ## 1.0.2 — 2026-11-18
 

@@ -75,7 +75,9 @@ Opening the result is an explicit, separate action ("powerbi_open" or "--open").
 
 Data precedence: expression > csv/excel > rows.
 Inline rows: array of arrays aligned with columns, or array of objects keyed by column name.
-CSV: UTF-8, quoted fields supported. Excel requires Python + openpyxl on PATH, or export to CSV.
+CSV: UTF-8 or BOM-marked UTF-16, with commas, semicolons, tabs, or pipes. Quoted fields supported.
+With "header": true, declared columns match sourceName or name regardless of order. Use "header": false for positional input.
+Excel requires Python + openpyxl on PATH, or export to CSV.
 The inline limit is 200,000 rows; large models should use a Power Query expression.
 
 ## Column

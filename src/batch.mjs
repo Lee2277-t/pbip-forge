@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { batchCellIssue, INLINE_ROW_LIMIT, normalizeDataType, parseDelimited } from './data.mjs'
+import { csvCellIssue, INLINE_ROW_LIMIT, normalizeDataType, parseCsv } from './data.mjs'
 import { buildProject, loadSpec } from './forge.mjs'
 import { validateProject } from './inspect.mjs'
 import { mapCsvColumns } from './csv-column-map.mjs'
@@ -61,13 +61,7 @@ async function readBatchCsv(file, expectedDigest) {
   const bytes = await readFile(file)
   const digest = createHash('sha256').update(bytes).digest('hex')
   if (expectedDigest && digest !== expectedDigest) throw new ForgeError('CSV changed after preflight. Run the batch again.')
-  let text
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    throw new ForgeError('CSV is not valid UTF-8', [{ code: 'csv-encoding', message: 'CSV is not valid UTF-8' }])
-  }
-  return { ...parseDelimited(text, undefined, { strict: true }), digest }
+  return { ...parseCsv(bytes), digest }
 }
 
 async function inspectCsv(variant, columns, templateId) {
@@ -123,7 +117,7 @@ async function inspectCsv(variant, columns, templateId) {
     }
     const previousIssues = report.issueCount
     for (const [j, column] of columns.entries()) {
-      const message = batchCellIssue(row[positions[j]], column)
+      const message = csvCellIssue(row[positions[j]], column)
       if (message) add({ code: 'csv-cell-type', line, column: column.header,
         ...(hasMap ? { sourceColumn: header[positions[j]] } : {}), message })
     }

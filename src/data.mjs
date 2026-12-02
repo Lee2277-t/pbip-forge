@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
+import { mapCsvColumns } from './csv-column-map.mjs'
 import { ForgeError, isBlank, isObject, pad } from './util.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -137,6 +138,23 @@ export function dateToIso(parts) {
   return `${date}T${pad(parts.h)}:${pad(parts.mi)}:${pad(parts.s)}`
 }
 
+export function parseCsv(bytes) {
+  let encoding = 'utf-8'
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = 'utf-16le'
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = 'utf-16be'
+  let text
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
+  } catch {
+    // Invalid bytes and undecodable text get the same actionable diagnostic.
+  }
+  if (text === undefined || text.includes('\0')) {
+    const message = 'Save the input as valid UTF-8 or UTF-16 with a BOM (byte-order mark)'
+    throw new ForgeError(message, [{ code: 'csv-encoding', message }])
+  }
+  return parseDelimited(text, undefined, { strict: true })
+}
+
 export function parseDelimited(text, delimiter, { strict = false } = {}) {
   const input = String(text).replace(/^\uFEFF/, '')
   const sep = delimiter || detectDelimiter(input)
@@ -149,7 +167,7 @@ export function parseDelimited(text, delimiter, { strict = false } = {}) {
   let rowLine = 1
   const lineNumbers = []
   const invalid = (message, at = line) => {
-    throw new ForgeError(message, [{ code: 'csv-syntax', line: at, message }])
+    throw new ForgeError(`CSV line ${at}: ${message}`, [{ code: 'csv-syntax', line: at, message }])
   }
 
   for (let i = 0; i < input.length; i++) {
@@ -227,14 +245,14 @@ export function detectDelimiter(text) {
   if (records.length < 8 && input.slice(start).trim()) records.push(input.slice(start))
   const candidates = [',', ';', '\t', '|']
   let best = ','
-  let bestScore = -1
+  let bestScore = -Infinity
   for (const candidate of candidates) {
     const counts = records.map((record) => countOutsideQuotes(record, candidate))
-    if (counts.length === 0) continue
+    if (!counts[0]) continue
     const average = counts.reduce((sum, n) => sum + n, 0) / counts.length
     const variance = counts.reduce((sum, n) => sum + (n - average) ** 2, 0) / counts.length
     const score = average - variance * 0.5
-    if (average > 0 && score > bestScore) {
+    if (score > bestScore) {
       bestScore = score
       best = candidate
     }
@@ -320,9 +338,38 @@ function objectRowsToMatrix(rows) {
   return { header: keys, rows: rows.map((row) => keys.map((key) => row[key])) }
 }
 
-async function readCsv(path) {
-  const text = await readFile(path, 'utf8')
-  return parseDelimited(text)
+async function readCsv(table) {
+  const { rows, lineNumbers } = parseCsv(await readFile(table.csv))
+  if (!rows.length) return { rows, hasHeader: table.header }
+  const columns = (Array.isArray(table.columns) ? table.columns : []).map(column => isObject(column) ? column : { name: column })
+  const fields = columns.map(column => String(column.name))
+  const names = columns.map((column, index) => String(column.sourceName ?? fields[index]))
+  const headers = new Set(rows[0].map(value => value.trim().toLowerCase()))
+  const hasHeader = table.header === true || (table.header !== false && (!fields.length
+    || names.every(name => headers.has(name.trim().toLowerCase()))))
+  const fail = issue => { throw new ForgeError(`Table "${table.name}", CSV line ${issue.line}: ${issue.message}`, [issue]) }
+  let positions = fields.map((_, index) => index)
+  if (hasHeader && fields.length) {
+    const mapped = mapCsvColumns(Object.fromEntries(fields.map((name, index) => [name, names[index]])), fields, rows[0], lineNumbers[0])
+    if (mapped.issues.length) fail(mapped.issues[0])
+    positions = mapped.positions
+  }
+  const width = hasHeader ? rows[0].length : fields.length
+  const typed = columns.map(column => ({ ...column, type: normalizeDataType(column.type ?? column.dataType) }))
+  for (let i = hasHeader ? 1 : 0; i < rows.length; i++) {
+    const row = rows[i]
+    const line = lineNumbers[i]
+    if (width && row.length !== width) {
+      fail({ code: 'csv-row-width', line, message: `CSV row has ${row.length} fields; expected ${width}` })
+    }
+    for (const [index, column] of typed.entries()) {
+      if (!column.type) continue
+      const issue = csvCellIssue(row[positions[index]], column)
+      if (issue) fail({ code: 'csv-cell-type', line, column: fields[index],
+        ...(hasHeader ? { sourceColumn: rows[0][positions[index]] } : {}), message: `${fields[index]}: ${issue}` })
+    }
+  }
+  return { rows: hasHeader && fields.length ? rows.map(row => positions.map(position => row[position])) : rows, hasHeader }
 }
 
 async function readExcel(path, sheet) {
@@ -415,7 +462,7 @@ function dateMType(column) {
   return dateOnly === false ? 'datetime' : (column.mType ?? (String(column.format ?? '').match(/time/i) ? 'datetime' : 'date'))
 }
 
-export function batchCellIssue(value, column) {
+export function csvCellIssue(value, column) {
   const text = value.trim()
   if (!text) return undefined
   const { type } = column
@@ -446,9 +493,10 @@ export async function loadTableData(table, warnings) {
   let sourceLabel
 
   if (typeof table.csv === 'string' && table.csv.trim()) {
-    const csv = await readCsv(table.csv)
+    const csv = await readCsv(table)
     matrix = csv.rows
     sourceLabel = `csv:${table.csv}`
+    table = { ...table, header: csv.hasHeader }
   } else if (typeof table.excel === 'string' || isObject(table.excel)) {
     const excel = isObject(table.excel) ? table.excel : { path: table.excel }
     if (!excel.path) throw new ForgeError(`Table "${table.name}" has an excel source without a path`)

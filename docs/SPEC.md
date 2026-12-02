@@ -34,13 +34,13 @@ of the file format.
 ```
 
 - `template` 和变体 `csv` 支持绝对路径，相对路径以清单所在目录为基准。模板中其他表的相对数据路径以模板所在目录为基准。
-- 替换表须在 `model.tables` 中，并声明列名和类型。UTF-8 CSV 每个表头应出现一次，与列的 `sourceName` 或 `name` 对应。表头大小写和列顺序可不同。变体表支持普通列与度量值。
+- 替换表须在 `model.tables` 中，并声明列名和类型。CSV 每个表头应出现一次，与列的 `sourceName` 或 `name` 对应。表头大小写和列顺序可不同。变体表支持普通列与度量值。
 - 批次和变体 ID 使用小写字母、数字、连字符或下划线。独立工作流使用不同的批次 ID。同一个工作流重跑时保留原 ID，以保持 Power BI 对象的标识。
 - 使用 `--output` 指定新目录，所有变体验收完成后会一起移入输出目录。加 `--json` 查看每个变体的工程路径、结构摘要、校验状态和警告。
 
 ### 写出工程前检查 CSV
 
-运行 `batch <清单> --dry-run --json` 检查整个批次，此时可以省略 `--output`。检查覆盖 UTF-8 编码、CSV 引号、表头、每行字段数量、声明的数字、日期与布尔类型。整数字段要求值能精确表示，日期字段须保留声明的日期或时间含义。内置模板按自己的字段规则判断哪些值可以留空，并检查每行粒度是否重复。日期和分组键去重时会统一日期格式和文本大小写。
+运行 `batch <清单> --dry-run --json` 检查整个批次，此时可以省略 `--output`。分隔文本支持 UTF-8（可带 BOM）和带 BOM 的 UTF-16，自动识别逗号、分号、Tab 或竖线。预检也会检查 CSV 引号、表头、每行字段数量、声明的数字、日期与布尔类型。整数字段要求值能精确表示，日期字段须保留声明的日期或时间含义。内置模板按自己的字段规则判断哪些值可以留空，并检查每行粒度是否重复。日期和分组键去重时会统一日期格式和文本大小写。
 
 `variants` 会列出每份 CSV 的 `rows`、`issueCount` 和前 25 条 `issues`。`line` 是源文件的物理行号，跨行引用字段定位到记录起始行。`column` 指模板所需的 CSV 字段。报告包含问题类型和位置，适合 Agent 或 CI 使用。有错误时返回退出码 `1`。
 
@@ -115,7 +115,7 @@ Codex 的 MCP 和 DSH 原生插件都提供只读的 `powerbi_templates`。参�
 
 ### 从事件明细生成留存报表
 
-`retention <events.csv>` 和 `powerbi_retention` 从 UTF-8 CSV 读取 `UserId`、`EventDate` 和 `Channel`。先选定业务上代表活跃的事件。将时间戳按业务时区转换为 `YYYY-MM-DD` 日期，一行记录一次活动。用户 ID 区分大小写，渠道按大小写不敏感分组，归因使用首次事件所在日的渠道。首次同日存在多个渠道时，工具会报出行号，便于在数据源确认归因。首次活动后的渠道变化不会移动用户所属队列。
+`retention <events.csv>` 和 `powerbi_retention` 从分隔文本读取 `UserId`、`EventDate` 和 `Channel`，编码和分隔符与批量清单相同。先选定业务上代表活跃的事件。将时间戳按业务时区转换为 `YYYY-MM-DD` 日期，一行记录一次活动。用户 ID 区分大小写，渠道按大小写不敏感分组，归因使用首次事件所在日的渠道。首次同日存在多个渠道时，工具会报出行号，便于在数据源确认归因。首次活动后的渠道变化不会移动用户所属队列。
 
 标准事件 CSV 使用逗号分隔，三个字段的顺序不限。导出包含自定义表头或额外列时，传入 `--column-map <JSON 文件>` 或 Agent 的 `columnMap` 对象。映射由事件字段指向源表头，例如 `{"UserId":"客户编号","EventDate":"活动日","Channel":"获客渠道"}`。启用映射时，支持常见定界符，额外列仅用于检查文件结构。预检会返回 `headers`、`columns` 和 `ignoredHeaders`。字段值有误时，诊断包含源行号和 `sourceColumn`。空映射 `{}` 按原字段名选列。
 
@@ -179,7 +179,7 @@ Data precedence: `expression` > `csv`/`excel` > `rows`.
 - `rows`: array of arrays aligned with `columns`, or array of objects keyed by
   column name. Inline rows are written to an M `#table(...)` so the model is
   self-contained.
-- `csv`: UTF-8 file. The first row is the header unless `header: false`.
+- `csv`: UTF-8 (optional BOM) or UTF-16 with a BOM. Comma, semicolon, tab, and pipe are autodetected. With `header: true`, declared columns match `sourceName` or `name` regardless of order, and unselected columns are ignored. Use `header: false` to read by position. If omitted and columns are declared, the first row is a header when it contains all expected names. Invalid rows or values in declared types report the source line and stop the build.
 - `excel`: `.xlsx` / `.xlsm`, requires Python + openpyxl on `PATH` (or
   `PBIP_FORGE_PYTHON`). `sheet` defaults to the active sheet.
 - `expression`: raw Power Query M. Provide `columns` with types; no rows are
