@@ -49,13 +49,15 @@ export const verifyReviewTool = {
 
 export const verifyReviewChainTool = {
   name: 'powerbi_verify_review_chain',
-  description: 'Replay consecutive refresh reviews against ordered delivery directories. Check receipt continuity and optionally match a trusted chain fingerprint. Read-only.',
+  description: 'Check receipt continuity and replay refresh reviews against ordered deliveries. Supply a trusted previous chain digest and link count to replay only new links. Read-only.',
   inputSchema: {
     type: 'object',
     properties: {
       deliveries: { type: 'array', minItems: 2, items: { type: 'string', minLength: 1 }, description: 'Delivery directories in chronological order.' },
       reviewRecords: { type: 'array', minItems: 1, items: recordSchema, description: 'One saved reviewRecord per adjacent pair of directories.' },
       expectedChainSha256: { ...sha256, description: 'Previously accepted chain digest from a trusted source.' },
+      previousChainSha256: { ...sha256, description: 'Trusted digest of the accepted prefix. Requires previousLinkCount.' },
+      previousLinkCount: { type: 'integer', minimum: 1, description: 'Number of previously accepted links. Requires previousChainSha256.' },
     },
     required: ['deliveries', 'reviewRecords'],
     additionalProperties: false,
@@ -111,12 +113,17 @@ export async function verifyReview(args) {
   }
 }
 
+function chainFingerprint(records) {
+  return createHash('sha256').update(JSON.stringify({ schema: CHAIN_SCHEMA,
+    reviewSha256s: records.map(record => record.reviewSha256) })).digest('hex')
+}
+
 export async function verifyReviewChain(args) {
   try {
     if (!isObject(args)) throw new ForgeError('Provide a review chain request object')
     const unknown = Object.keys(args).find(key => !Object.hasOwn(verifyReviewChainTool.inputSchema.properties, key))
     if (unknown !== undefined) throw new ForgeError(`Unknown review chain option: ${unknown}`)
-    const { reviewRecords, deliveries } = args
+    const { reviewRecords, deliveries, previousLinkCount } = args
     if (!Array.isArray(reviewRecords) || !reviewRecords.length || !Array.isArray(deliveries)
       || deliveries.length !== reviewRecords.length + 1) {
       throw new ForgeError('Provide at least one review record and one more delivery than review records')
@@ -125,6 +132,14 @@ export async function verifyReviewChain(args) {
       if (typeof directory !== 'string' || !directory.trim()) throw new ForgeError('Every delivery must be a directory path')
     }
     const expected = normalizeReceiptSha256(args.expectedChainSha256, 'expectedChainSha256')
+    const previousDigest = normalizeReceiptSha256(args.previousChainSha256, 'previousChainSha256')
+    if ((previousDigest === undefined) !== (previousLinkCount === undefined)) {
+      throw new ForgeError('previousChainSha256 and previousLinkCount must be supplied together')
+    }
+    if (previousLinkCount !== undefined) {
+      if (!Number.isSafeInteger(previousLinkCount) || previousLinkCount < 1) throw new ForgeError('previousLinkCount must be a positive integer')
+      if (previousLinkCount >= reviewRecords.length) throw new ForgeError('Provide at least one new review after the previously accepted chain')
+    }
     const records = []
     for (const [index, input] of reviewRecords.entries()) {
       let record
@@ -140,20 +155,27 @@ export async function verifyReviewChain(args) {
       }
       records.push(record)
     }
-    const chainSha256 = createHash('sha256').update(JSON.stringify({ schema: CHAIN_SCHEMA,
-      reviewSha256s: records.map(record => record.reviewSha256) })).digest('hex')
+    const start = previousLinkCount ?? 0
+    if (start) {
+      const observedPreviousChainSha256 = chainFingerprint(records.slice(0, start))
+      if (observedPreviousChainSha256 !== previousDigest) {
+        return { ok: false, error: 'The earlier reviews do not match the accepted chain fingerprint',
+          expectedPreviousChainSha256: previousDigest, observedPreviousChainSha256 }
+      }
+    }
+    const chainSha256 = chainFingerprint(records)
     if (expected !== undefined && chainSha256 !== expected) {
       return { ok: false, error: 'Review chain SHA-256 differs from the accepted fingerprint',
         expectedChainSha256: expected, observedChainSha256: chainSha256 }
     }
     const links = []
-    for (const [index, record] of records.entries()) {
-      const review = await replayReview(record, deliveries[index], deliveries[index + 1])
+    for (let index = start; index < records.length; index++) {
+      const review = await replayReview(records[index], deliveries[index], deliveries[index + 1])
       const link = index + 1
       if (!review.ok) return { ok: false, failedLink: link, error: review.error, links, review }
       links.push({ link, scope: review.scope, ...review.evidence })
     }
-    return { ok: true, chainSha256, links }
+    return { ok: true, chainSha256, links, ...(start ? { previousLinkCount, linkCount: records.length } : {}) }
   } catch (error) {
     return { ok: false, error: error.message }
   }

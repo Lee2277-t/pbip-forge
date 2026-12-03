@@ -1014,9 +1014,12 @@ try {
     apply({ tools: { register(tool) { native.set(tool.name, tool) } } })
     assert.deepEqual(JSON.parse(await native.get(name).execute(request)), checked)
     const server = fileURLToPath(new URL('../mcp/server.mjs', import.meta.url))
-    const mcp = exec(process.execPath, [server], { timeout: 120_000 })
-    mcp.child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: request } }) + '\n')
-    assert.deepEqual(JSON.parse(JSON.parse((await mcp).stdout).result.content[0].text), checked)
+    const mcpChain = async args => {
+      const mcp = exec(process.execPath, [server], { timeout: 120_000 })
+      mcp.child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n')
+      return JSON.parse(JSON.parse((await mcp).stdout).result.content[0].text)
+    }
+    assert.deepEqual(await mcpChain(request), checked)
 
     const blocked = async (manifest, verify, ...flags) => {
       await write('chain.json', manifest)
@@ -1039,7 +1042,8 @@ try {
     await blocked(truncated, result => {
       assert.match(result.error, /differs from the accepted fingerprint/)
     }, ...pin)
-    assert.equal((await chain()).ok, true)
+    const previous = await chain()
+    assert.equal(previous.ok, true)
 
     await write('refresh.json', { manifestPath: 'batch.json', baselineDir: 'a', reviewOnly: true })
     const direct = await run('refresh', 'handoff/refresh.json')
@@ -1050,6 +1054,43 @@ try {
       assert.notEqual(result.observedChainSha256, checked.chainSha256)
     }, ...pin)
     assert.equal((await chain()).ok, true)
+
+    const resumeFlags = (linkCount, digest) => ['--previous-link-count', String(linkCount), '--previous-chain-sha256', digest]
+    const resume = resumeFlags(1, previous.chainSha256)
+    const archived = { ...manifest, deliveries: ['archived-a', 'b', 'c'] }
+    await blocked(archived, result => assert.equal(result.failedLink, 1))
+    const resumed = await chain(...resume, ...pin)
+    assert.deepEqual(resumed, { ...checked, previousLinkCount: 1, linkCount: 2, links: checked.links.slice(1) })
+    const incremental = { ...request, deliveries: archived.deliveries.map(item => path.join(receipts, item)),
+      previousChainSha256: previous.chainSha256, previousLinkCount: 1 }
+    assert.deepEqual(JSON.parse(await native.get(name).execute(incremental)), resumed)
+    assert.deepEqual(await mcpChain(incremental), resumed)
+    await blocked({ ...archived, deliveries: ['archived-a', 'a', 'c'] }, result => {
+      assert.equal(result.failedLink, 2)
+      assert.equal(result.review.baselinePin.status, 'mismatch')
+    }, ...resume)
+    await blocked(truncated, result => assert.match(result.error, /at least one new review/), ...resume)
+    await blocked(archived, result => assert.match(result.error, /must be supplied together/), '--previous-link-count', '1')
+    await blocked(archived, result => assert.match(result.error, /positive integer/), ...resumeFlags(1.5, previous.chainSha256))
+
+    await setRevenue(101)
+    const differentPolicy = (await run('refresh', 'handoff/refresh.json')).reviewRecord
+    assert.equal(differentPolicy.candidateReceiptSha256, ab.reviewRecord.candidateReceiptSha256)
+    assert.notEqual(differentPolicy.reviewSha256, ab.reviewRecord.reviewSha256)
+    await write('different-ab.json', differentPolicy)
+    await blocked({ ...archived, reviewPaths: ['different-ab.json', 'bc.json'] }, result => {
+      assert.equal(result.expectedPreviousChainSha256, previous.chainSha256)
+      assert.notEqual(result.observedPreviousChainSha256, previous.chainSha256)
+    }, ...resume)
+
+    const cd = await revise('c', 'd', 103)
+    await write('cd.json', cd.reviewRecord)
+    const extended = { deliveries: ['a', 'b', 'c', 'd'], reviewPaths: ['ab.json', 'bc.json', 'cd.json'] }
+    await write('chain.json', extended)
+    const full = await chain()
+    await write('chain.json', { ...extended, deliveries: ['archived-a', 'archived-b', 'c', 'd'] })
+    assert.deepEqual(await chain(...resumeFlags(resumed.linkCount, resumed.chainSha256)),
+      { ...full, previousLinkCount: 2, linkCount: 3, links: full.links.slice(2) })
   })
 
   await check('event refresh advances a pinned retention report and applies policy before delivery', async () => {

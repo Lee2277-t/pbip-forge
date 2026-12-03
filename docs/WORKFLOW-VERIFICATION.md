@@ -129,6 +129,18 @@ node bin/pbip-forge.mjs verify-review-chain chain.json --json
 
 Codex 和 DSH 可调用只读工具 `powerbi_verify_review_chain`，传入目录数组 `deliveries`、已读取的对象数组 `reviewRecords` 和可选的可信摘要 `expectedChainSha256`。多期复验与单期复验使用同样的交付文件和业务规则检查。
 
+##### 验收新增期次
+
+上次验收保存了链摘要和期数时，可在 `chain.json` 中追加本期目录和复核记录，随后传入先前保存的两项值。示例从此前验收的两期继续。
+
+```powershell
+node bin/pbip-forge.mjs verify-review-chain chain.json --previous-chain-sha256 $acceptedDigest --previous-link-count 2 --json
+```
+
+续验会用全部历史记录核对已接受的摘要，只读取上一期交付和之后的新增交付。更早的目录可以归档，在清单中保留对应的路径位置和复核记录。每次至少追加一份复核记录。
+
+续验结果中的 `links` 只列本次复验的期次，编号沿用整条链。下次续验可使用本次的 `chainSha256` 和 `linkCount`。首次完整验收时，期数用 `links.length`。Codex 和 DSH 可在同一个工具中传入 `previousChainSha256` 和 `previousLinkCount`。
+
 #### 从事件明细更新留存
 
 将 `manifestPath` 换成 `retention` 对象，并提供 `eventsPath`、`cohortFrom`、`observedBefore`，以及需要时的 `columnMap`。基准使用上一次 `retention` 原始输出目录。截止日保持为独占日期，按已完成采集的时间向前推进。
