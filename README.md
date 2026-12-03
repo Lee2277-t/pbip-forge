@@ -75,7 +75,7 @@ node examples/refresh/walkthrough.mjs refresh-demo
 
 接收方可用 `verify-review` 读取保存的复核记录，对两份交付复验文件完整性和原定业务规则。 [交付后复验](docs/WORKFLOW-VERIFICATION.md#交付后复验)
 
-需要验收多期历史时，`verify-review-chain` 会按顺序复验每一期，并检查相邻交付的回执是否衔接。提供上次验收的摘要和期数也可以只复验新增期次。 [多期交付复验](docs/WORKFLOW-VERIFICATION.md#多期交付复验)
+需要验收多期历史时，`verify-review-chain` 会检查各期回执是否衔接并逐期复验。提供上次验收的摘要和期数可只复验新增期次，用 `--markdown` 可导出汇报结果。 [多期交付复验](docs/WORKFLOW-VERIFICATION.md#多期交付复验)
 
 `batch` 和 `retention` 的输出随附 `build-receipt.json`，记录输入与交付文件的 SHA-256。复制、解压或传输整个输出目录后，运行 `verify-output` 可定位新增、缺失和被修改的文件，包括换绑到另一个有效指标的图表。Codex 与 DSH 可调用 `powerbi_verify_output`。
 

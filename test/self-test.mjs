@@ -992,6 +992,8 @@ try {
 
     const manifest = { deliveries: ['a', 'b', 'c'], reviewPaths: ['ab.json', 'bc.json'] }
     const chain = (...flags) => run('verify-review-chain', 'handoff/chain.json', ...flags)
+    const markdown = (...flags) => exec(process.execPath, [cli, 'verify-review-chain', 'handoff/chain.json', '--markdown', ...flags],
+      { cwd: directory })
     await write('chain.json', manifest)
     const before = await treeBytes(receipts)
     const checked = await chain()
@@ -1003,6 +1005,14 @@ try {
     const pin = ['--expected-chain-sha256', checked.chainSha256]
     assert.match(checked.chainSha256, /^[a-f0-9]{64}$/)
     assert.deepEqual(await chain(...pin), checked)
+    const { stdout: fullReport } = await markdown(...pin)
+    assert.match(fullReport, /^# PBIP Forge delivery chain review/m)
+    assert.match(fullReport, /\*\*Verified\*\*/m)
+    assert.match(fullReport, /\| 1 \| Data-only changes \|/)
+    assert.match(fullReport, /\| 2 \| Data-only changes \|/)
+    assert.ok(fullReport.includes(checked.chainSha256))
+    assert.ok(fullReport.includes(bc.reviewRecord.candidateReceiptSha256))
+    assert.ok(!fullReport.includes(directory))
     assert.deepEqual(await treeBytes(receipts), before)
     await fs.cp(receipts, path.join(directory, 'moved'), { recursive: true })
     assert.deepEqual(await run('verify-review-chain', 'moved/chain.json', ...pin), checked)
@@ -1038,6 +1048,21 @@ try {
       assert.equal(result.review.candidate.ok, true)
       assert.equal(result.review.candidatePin.status, 'mismatch')
     })
+    await assert.rejects(markdown(), error => {
+      assert.equal(error.code, 1)
+      assert.match(error.stdout, /\*\*Blocked at link 2\*\*/)
+      assert.match(error.stdout, /Candidate receipt \| mismatch/)
+      assert.ok(error.stdout.includes(bc.reviewRecord.candidateReceiptSha256))
+      assert.ok(!error.stdout.includes(directory))
+      return true
+    })
+    await write('chain.json', { ...manifest, reviewPaths: ['ab.json', path.join(receipts, 'private-review.json')] })
+    await assert.rejects(markdown(), error => {
+      assert.equal(error.code, 1)
+      assert.match(error.stdout, /\*\*Blocked at link 2\*\*/)
+      assert.ok(!error.stdout.includes('private-review.json'))
+      return true
+    })
     const truncated = { deliveries: ['a', 'b'], reviewPaths: ['ab.json'] }
     await blocked(truncated, result => {
       assert.match(result.error, /differs from the accepted fingerprint/)
@@ -1065,6 +1090,14 @@ try {
       previousChainSha256: previous.chainSha256, previousLinkCount: 1 }
     assert.deepEqual(JSON.parse(await native.get(name).execute(incremental)), resumed)
     assert.deepEqual(await mcpChain(incremental), resumed)
+    const { stdout: batchReport } = await markdown(...resume, ...pin)
+    assert.match(batchReport, /1 earlier link\(s\) matched the accepted chain fingerprint/)
+    assert.match(batchReport, /\| 2 \| Data-only changes \|/)
+    assert.doesNotMatch(batchReport, /\| 1 \| Data-only changes \|/)
+    const reportRequest = { ...incremental, includeReviewMarkdown: true }
+    const reporting = { ...resumed, reviewMarkdown: batchReport }
+    assert.deepEqual(JSON.parse(await native.get(name).execute(reportRequest)), reporting)
+    assert.deepEqual(await mcpChain(reportRequest), reporting)
     await blocked({ ...archived, deliveries: ['archived-a', 'a', 'c'] }, result => {
       assert.equal(result.failedLink, 2)
       assert.equal(result.review.baselinePin.status, 'mismatch')

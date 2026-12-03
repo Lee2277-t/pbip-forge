@@ -166,6 +166,16 @@ node bin/pbip-forge.mjs verify-review-chain chain.json --previous-chain-sha256 $
 
 续验结果中的 `links` 只列本次复验的期次，编号沿用整条链。下次续验可使用本次的 `chainSha256` 和 `linkCount`。首次完整验收时，期数用 `links.length`。Codex 和 DSH 可在同一个工具中传入 `previousChainSha256` 和 `previousLinkCount`。
 
+##### 分享多期验收结果
+
+```powershell
+node bin/pbip-forge.mjs verify-review-chain chain.json --markdown > chain-review.md
+```
+
+Markdown 列出本次实际复验的期次、复核范围和摘要。续验报告将已匹配此前验收摘要的期数单独列出。失败时报告标出已知的失败期次，并展示可用的预期及观测摘要。报告只使用状态、摘要和计数，详细诊断保存在本地 JSON 输出中。失败时 CLI 仍以状态码 `1` 退出。
+
+Codex 和 DSH 可传入 `includeReviewMarkdown: true`，从结果的 `reviewMarkdown` 字段取得同一份报告。
+
 #### 从事件明细更新留存
 
 将 `manifestPath` 换成 `retention` 对象，并提供 `eventsPath`、`cohortFrom`、`observedBefore`，以及需要时的 `columnMap`。基准使用上一次 `retention` 原始输出目录。截止日保持为独占日期，按已完成采集的时间向前推进。

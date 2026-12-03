@@ -27,6 +27,7 @@
 - `verify-review-chain` checks consecutive receipt links and replays each saved review. A trusted chain fingerprint catches a shortened or substituted history.
 - The same command accepts a trusted previous chain digest and link count to replay new links while earlier delivery directories are archived.
 - A bundled walkthrough runs a synthetic sales update through preview, pinned delivery, receiver replay, and a blocked update.
+- Multi-period verification can emit a shareable Markdown report with replayed links, trusted historical coverage, and receipt mismatches.
 
 ## 1.0.2 — 2026-11-18
 

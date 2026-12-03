@@ -11,7 +11,7 @@ import { openInPowerBi, validateTmdl } from '../src/desktop.mjs'
 import { creationInput, templateCatalog } from '../src/templates.mjs'
 import { buildRetention } from '../src/retention.mjs'
 import { compareOutput, verifyOutput } from '../src/receipt.mjs'
-import { renderReviewMarkdown } from '../src/review-markdown.mjs'
+import { renderReviewChainMarkdown, renderReviewMarkdown } from '../src/review-markdown.mjs'
 import { runRefresh } from '../src/refresh.mjs'
 import { verifyReview, verifyReviewChain } from '../src/review-record.mjs'
 import { isObject } from '../src/util.mjs'
@@ -41,7 +41,7 @@ Usage:
   pbip-forge verify-output <generated-dir> [--json]
   pbip-forge refresh <job.json> [--json | --markdown]
   pbip-forge verify-review <review.json> <baseline-dir> <candidate-dir> [--expected-review-sha256 <hex>] [--json | --markdown]
-  pbip-forge verify-review-chain <chain.json> [--expected-chain-sha256 <hex>] [--json]
+  pbip-forge verify-review-chain <chain.json> [--expected-chain-sha256 <hex>] [--json | --markdown]
               [--previous-chain-sha256 <hex> --previous-link-count <n>]
   pbip-forge compare-output <baseline-dir> <candidate-dir> [--expect-data-only] [--json | --markdown]
               [--baseline-receipt-sha256 <hex>] [--candidate-receipt-sha256 <hex>]
@@ -265,7 +265,9 @@ async function main() {
   for (const flag of chainFlags) {
     if (args.flags[flag] !== undefined && command !== 'verify-review-chain') throw new ForgeError(`--${flag} is supported by verify-review-chain`)
   }
-  if (args.flags.markdown && !['compare-output', 'refresh', 'verify-review'].includes(command)) throw new ForgeError('--markdown is supported by compare-output, refresh and verify-review')
+  if (args.flags.markdown && !['compare-output', 'refresh', 'verify-review', 'verify-review-chain'].includes(command)) {
+    throw new ForgeError('--markdown is supported by compare-output, refresh, verify-review and verify-review-chain')
+  }
   if (command === 'templates') {
     try {
       const templates = await templateCatalog(args._[1])
@@ -419,11 +421,16 @@ async function main() {
     return
   }
   if (command === 'verify-review-chain') {
+    if (args.flags.markdown && args.flags.json) throw new ForgeError('Choose either --json or --markdown')
     if (args._.length !== 2) throw new ForgeError('verify-review-chain requires one chain JSON file')
-    const unsupported = Object.keys(args.flags).find(flag => !['json', ...chainFlags].includes(flag))
+    const unsupported = Object.keys(args.flags).find(flag => !['json', 'markdown', ...chainFlags].includes(flag))
     if (unsupported) throw new ForgeError(`Unsupported verify-review-chain option: --${unsupported === 'validate' ? 'no-validate' : unsupported}`)
-    const result = await verifyChainFile(args._[1], args.flags)
-    if (args.flags.json) console.log(JSON.stringify(result, null, 2))
+    const result = await verifyChainFile(args._[1], args.flags).catch(error => {
+      if (!args.flags.markdown) throw error
+      return { ok: false, error: error.message }
+    })
+    if (args.flags.markdown) process.stdout.write(renderReviewChainMarkdown(result))
+    else if (args.flags.json) console.log(JSON.stringify(result, null, 2))
     else if (result.ok) {
       const prior = result.previousLinkCount ? ` after ${result.previousLinkCount} previously accepted link(s)` : ''
       console.log(`Verified ${result.links.length} review link(s)${prior}\nChain SHA-256 ${result.chainSha256}`)

@@ -141,3 +141,42 @@ export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
   }
   return lines.join('\n') + '\n'
 }
+
+export function renderReviewChainMarkdown(result) {
+  const { links = [], previousLinkCount, failedLink, review } = result
+  const outcome = result.ok ? 'Verified' : failedLink ? `Blocked at link ${failedLink}` : 'Verification blocked'
+  const lines = ['# PBIP Forge delivery chain review', '', `**${outcome}**`, '', `${links.length} link(s) replayed successfully.`]
+  if (previousLinkCount) lines.push('', `${previousLinkCount} earlier link(s) matched the accepted chain fingerprint.`)
+
+  const fingerprints = [
+    ['Chain', result.expectedChainSha256, result.observedChainSha256],
+    ['Earlier chain', result.expectedPreviousChainSha256, result.observedPreviousChainSha256],
+    ['Adjacent receipt', result.expectedBaselineReceiptSha256, result.observedBaselineReceiptSha256],
+  ].filter(([, expected]) => expected !== undefined).map(([label, expected, observed]) => [label, 'mismatch', expected, observed])
+  if (result.chainSha256) fingerprints.push(['Chain', 'Verified', undefined, result.chainSha256])
+  for (const [label, pin] of [['Baseline receipt', review?.baselinePin], ['Candidate receipt', review?.candidatePin]]) {
+    if (pin) fingerprints.push([label, pin.status, pin.expectedSha256, pin.observedSha256])
+  }
+  table(lines, 'Fingerprints', ['Check', 'Outcome', 'Expected SHA-256', 'Observed SHA-256'], fingerprints)
+  table(lines, 'Replayed links', ['Link', 'Scope', 'Review SHA-256', 'Baseline receipt SHA-256', 'Candidate receipt SHA-256'],
+    links.map(link => [link.link, scopes.get(link.scope), link.reviewSha256, link.baselineReceiptSha256, link.candidateReceiptSha256]))
+
+  if (review?.baseline || review?.candidate) {
+    table(lines, 'Blocked pair integrity', ['Delivery', 'Outcome', 'Receipt issues'], [
+      ['Baseline', review.baseline?.ok ? 'Verified' : 'Unverified', review.baseline?.issues?.length],
+      ['Candidate', review.candidate?.ok ? 'Verified' : 'Unverified', review.candidate?.issues?.length],
+    ])
+  }
+  if (review?.scope) {
+    const checks = [
+      ['Change scope', review.scope === 'review-required' ? 1 : 0],
+      ['Retention window', review.retentionWindow?.issues.length],
+      ['Whole-row removal', review.rowPolicy?.violations.length],
+      ['Business keys', (review.keyPolicy?.violations ?? review.keyedTables?.filter(entry => entry.status === 'unavailable'))?.length],
+      ['Numeric checks', review.numericIssues?.length],
+    ]
+    table(lines, 'Blocked replay checks', ['Check', 'Issues'], checks.filter(([, count]) => count))
+  }
+  if (!result.ok) lines.push('', 'See the local JSON result for detailed diagnostics.')
+  return lines.join('\n') + '\n'
+}

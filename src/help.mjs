@@ -227,6 +227,7 @@ node bin/pbip-forge.mjs verify-output retention-demo --json
 node bin/pbip-forge.mjs refresh refresh.json --json
 node bin/pbip-forge.mjs verify-review review.json old-delivery new-delivery --json
 node bin/pbip-forge.mjs verify-review-chain chain.json --json
+node bin/pbip-forge.mjs verify-review-chain chain.json --markdown
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --expect-data-only --json
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --expect-data-only --markdown
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --max-removed-row-percent 5 --json

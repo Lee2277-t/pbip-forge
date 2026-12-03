@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { compareOutput, compareOutputTool, normalizeReceiptSha256 } from './receipt.mjs'
-import { renderReviewMarkdown } from './review-markdown.mjs'
+import { renderReviewChainMarkdown, renderReviewMarkdown } from './review-markdown.mjs'
 import { ForgeError, isObject } from './util.mjs'
 import { VERSION } from './version.mjs'
 
@@ -55,6 +55,7 @@ export const verifyReviewChainTool = {
     properties: {
       deliveries: { type: 'array', minItems: 2, items: { type: 'string', minLength: 1 }, description: 'Delivery directories in chronological order.' },
       reviewRecords: { type: 'array', minItems: 1, items: recordSchema, description: 'One saved reviewRecord per adjacent pair of directories.' },
+      includeReviewMarkdown,
       expectedChainSha256: { ...sha256, description: 'Previously accepted chain digest from a trusted source.' },
       previousChainSha256: { ...sha256, description: 'Trusted digest of the accepted prefix. Requires previousLinkCount.' },
       previousLinkCount: { type: 'integer', minimum: 1, description: 'Number of previously accepted links. Requires previousChainSha256.' },
@@ -118,7 +119,7 @@ function chainFingerprint(records) {
     reviewSha256s: records.map(record => record.reviewSha256) })).digest('hex')
 }
 
-export async function verifyReviewChain(args) {
+async function replayChain(args) {
   try {
     if (!isObject(args)) throw new ForgeError('Provide a review chain request object')
     const unknown = Object.keys(args).find(key => !Object.hasOwn(verifyReviewChainTool.inputSchema.properties, key))
@@ -163,20 +164,28 @@ export async function verifyReviewChain(args) {
           expectedPreviousChainSha256: previousDigest, observedPreviousChainSha256 }
       }
     }
+    const history = start ? { previousLinkCount, linkCount: records.length } : {}
     const chainSha256 = chainFingerprint(records)
     if (expected !== undefined && chainSha256 !== expected) {
       return { ok: false, error: 'Review chain SHA-256 differs from the accepted fingerprint',
-        expectedChainSha256: expected, observedChainSha256: chainSha256 }
+        expectedChainSha256: expected, observedChainSha256: chainSha256, ...history }
     }
     const links = []
     for (let index = start; index < records.length; index++) {
       const review = await replayReview(records[index], deliveries[index], deliveries[index + 1])
       const link = index + 1
-      if (!review.ok) return { ok: false, failedLink: link, error: review.error, links, review }
+      if (!review.ok) return { ok: false, failedLink: link, error: review.error, links, review, ...history }
       links.push({ link, scope: review.scope, ...review.evidence })
     }
-    return { ok: true, chainSha256, links, ...(start ? { previousLinkCount, linkCount: records.length } : {}) }
+    return { ok: true, chainSha256, links, ...history }
   } catch (error) {
     return { ok: false, error: error.message }
   }
+}
+
+export async function verifyReviewChain(args) {
+  const { includeReviewMarkdown: include = false } = args ?? {}
+  if (typeof include !== 'boolean') return { ok: false, error: 'includeReviewMarkdown must be a boolean' }
+  const result = await replayChain(args)
+  return include ? { ...result, reviewMarkdown: renderReviewChainMarkdown(result) } : result
 }
