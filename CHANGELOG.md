@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Batch and guarded refresh can copy an existing local PBIR/TMDL project, replace one compatible import partition from CSV, and preserve its report and model definitions.
+- Single and multi-period verification can replay approved 1.1.0 records without rewriting their digests. New reviews record 1.2.0.
+- The ADOMD acceptance runner executes the template metric checks against a loaded Analysis Services model and returns machine-readable results.
+
 ## 1.1.0
 
 - Seven ready-to-build templates with sample data, input contracts, and DAX acceptance queries.

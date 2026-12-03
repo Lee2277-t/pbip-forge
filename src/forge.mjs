@@ -4,7 +4,7 @@ import {
   ForgeError, ensureDir, isBlank, isObject, projectIds, safeFileBase, writeJson,
 } from './util.mjs'
 import { loadTableData, normalizeDataType } from './data.mjs'
-import { buildSemanticModel } from './tmdl.mjs'
+import { buildSemanticModel, renderTable } from './tmdl.mjs'
 import { buildReport, makeModelIndex, validateReportSpec } from './report.mjs'
 import { openInPowerBi, validateTmdl } from './desktop.mjs'
 
@@ -517,6 +517,10 @@ export async function buildProject(input, options = {}) {
       'Publish the report to a Fabric workspace when it is ready.',
     ] : [],
   }
+}
+
+export async function renderImportTable(table) {
+  return renderTable(await normalizeTable(table, [], projectIds(['import', table.name]).uuid))
 }
 
 export { ForgeError }

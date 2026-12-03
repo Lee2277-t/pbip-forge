@@ -933,6 +933,16 @@ try {
     assert.equal(replayed.baselinePin.status, 'matched')
     assert.equal(replayed.candidatePin.status, 'matched')
     assert.equal(replayed.evidence.reviewSha256, reviewSha256)
+    const { reviewSha256: generatedHash, ...legacyRecord } = preview.reviewRecord
+    legacyRecord.version = '1.1.0'
+    legacyRecord.reviewSha256 = createHash('sha256').update(JSON.stringify(legacyRecord)).digest('hex')
+    assert.notEqual(legacyRecord.reviewSha256, generatedHash)
+    await fs.writeFile(file('legacy-review.json'), JSON.stringify(legacyRecord))
+    const legacyReplay = await run('verify-review', 'legacy-review.json', 'baseline', 'destination',
+      '--expected-review-sha256', legacyRecord.reviewSha256)
+    assert.equal(legacyReplay.evidence.reviewSha256, legacyRecord.reviewSha256)
+    await fs.writeFile(file('legacy-chain.json'), JSON.stringify({ deliveries: ['baseline', 'destination'], reviewPaths: ['legacy-review.json'] }))
+    assert.equal((await run('verify-review-chain', 'legacy-chain.json')).links[0].reviewSha256, legacyRecord.reviewSha256)
     const corruptedRecord = { ...preview.reviewRecord, policy: alteredPolicy }
     await fs.writeFile(file('record-edited.json'), JSON.stringify(corruptedRecord))
     await assert.rejects(verify('record-edited.json'), error => {
@@ -1167,6 +1177,61 @@ try {
     assert.deepEqual(observed.counts, { textReads: 1, inventoryReads: 2 })
     assert.equal(observed.changed.failedLink, 2)
     assert.equal(observed.changed.review.baseline.issues.find(issue => issue.path.endsWith('/Sales.tmdl'))?.code, 'modified')
+  })
+
+  await check('updates an existing PBIP import while preserving its report and all other files', async () => {
+    const directory = path.join(workDir, 'existing report')
+    await fs.mkdir(directory)
+    const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory })).stdout)
+    const file = name => path.join(directory, name)
+    await fs.copyFile(new URL('../examples/sales-template-data.csv', import.meta.url), file('input.csv'))
+    const manifest = { id: 'existing-sales', templateId: 'sales-executive', variants: [{ id: 'month', csv: 'input.csv' }] }
+    await fs.writeFile(file('original.json'), JSON.stringify(manifest))
+    const original = await run('batch', 'original.json', '--output', 'original', '--no-validate')
+    const project = original.variants[0].project
+    const projectDir = path.dirname(project)
+    const name = path.basename(project, '.pbip')
+    const relativeTable = path.join(`${name}.SemanticModel`, 'definition', 'tables', 'Sales.tmdl')
+    const originalTable = path.join(projectDir, relativeTable)
+    const originalText = await fs.readFile(originalTable, 'utf8')
+    await fs.writeFile(originalTable, originalText.replace('Source = #table(', 'Source = Table.Buffer(#table(')
+      .replace('\n\t\t\t\t    )\n\t\t\t\tin', '\n\t\t\t\t    ))\n\t\t\t\tin').replaceAll('\n', '\r\n'))
+    const localCache = path.join(projectDir, `${name}.SemanticModel`, '.pbi')
+    await fs.mkdir(localCache)
+    await fs.writeFile(path.join(localCache, 'cache.abf'), 'old cache')
+    const snapshot = await treeBytes(projectDir)
+    await fs.writeFile(file('adopt.json'), JSON.stringify({ ...manifest, projectPath: path.relative(directory, project) }))
+    const strict = process.env.PBIP_FORGE_TMDL_DIR ? ['--require-tmdl'] : []
+    const adopted = await run('batch', 'adopt.json', '--output', 'adopted', ...strict)
+    assert.deepEqual(await treeBytes(projectDir), snapshot)
+    const files = await treeBytes(path.dirname(adopted.variants[0].project))
+    delete snapshot[path.relative(projectDir, path.join(localCache, 'cache.abf'))]
+    assert.deepEqual(Object.keys(files).sort(), Object.keys(snapshot).sort())
+    for (const [relative, bytes] of Object.entries(snapshot)) {
+      if (relative !== relativeTable) assert.deepEqual(files[relative], bytes, relative)
+    }
+    assert.match(await fs.readFile(originalTable, 'utf8'), /Table.Buffer/)
+    assert.doesNotMatch(files[relativeTable].toString(), /Table.Buffer/)
+    assert.match(files[relativeTable].toString(), /125000/)
+    await fs.copyFile(new URL('../examples/refresh/sales.csv', import.meta.url), file('input.csv'))
+    await fs.writeFile(file('refresh.json'), JSON.stringify({ manifestPath: 'adopt.json', baselineDir: 'adopted', outputDir: 'current',
+      requireTmdl: strict.length > 0, policy: { rowKeys: [{ table: 'Sales', columns: ['Date', 'Region', 'Channel'] }], maxRemovedKeyPercent: 0 } }))
+    const refreshed = await run('refresh', 'refresh.json')
+    assert.equal(refreshed.review.scope, 'data-only')
+    assert.equal((await run('verify-output', 'current')).ok, true)
+    await fs.writeFile(path.join(localCache, 'unappliedChanges.json'), '{}')
+    await assert.rejects(run('batch', 'adopt.json', '--output', 'pending'), error => {
+      assert.match(JSON.parse(error.stdout).error, /pending Power Query changes/)
+      return true
+    })
+    await assert.rejects(fs.access(file('pending')), { code: 'ENOENT' })
+    await fs.unlink(path.join(localCache, 'unappliedChanges.json'))
+    await fs.writeFile(originalTable, originalText.replace('sourceColumn: Revenue', 'sourceColumn: Incompatible'))
+    await assert.rejects(run('batch', 'adopt.json', '--output', 'invalid'), error => {
+      assert.match(JSON.parse(error.stdout).error, /columns or types differ/)
+      return true
+    })
+    await assert.rejects(fs.access(file('invalid')), { code: 'ENOENT' })
   })
 
   await check('event refresh advances a pinned retention report and applies policy before delivery', async () => {

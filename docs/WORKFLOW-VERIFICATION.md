@@ -100,6 +100,23 @@ node bin/pbip-forge.mjs compare-output previous-build new-build --expect-data-on
 node bin/pbip-forge.mjs refresh refresh.json --json
 ```
 
+#### 接入已有 PBIP
+
+在批量清单里加上 `projectPath`，让批次以已有工程为母版。使用 `templateId` 或 `template` 加 `table` 提供 CSV 字段与类型合同。文件清单中的路径以清单为基准，Codex 和 DSH 的内联清单使用绝对路径。
+
+```json
+{
+  "id": "sales-delivery",
+  "projectPath": "designed/Sales Executive Review.pbip",
+  "templateId": "sales-executive",
+  "variants": [{ "id": "monthly", "csv": "sales.csv" }]
+}
+```
+
+输入工程须使用一个本地 PBIR 报表及其相邻的 TMDL 模型。目标表须有一个使用多行 M 表达式的导入分区，且数据列的来源名称与类型同合同一致。Forge 将该分区的 M 数据表达式换成 CSV 对应的内嵌数据。报表、模型定义和工程文件的其他内容保持原样。工作副本的本地 `.pbi` 缓存会重新生成，待应用的 Power Query 改动会阻止批次。
+
+初次用 `batch ... --require-tmdl` 生成有回执的基准。以后用同一份母版和更新后的 CSV 运行 `refresh`。母版中的报表、度量值和其他定义变化会进入正常的交付复核。
+
 更新必须保持模型和报表定义稳定。示例还要求保留既有业务键，并把营收总额的变化控制在 40,000 以内。可在同一个 `policy` 中用 `maxRemovedRowPercent` 加入整行移除上限。`requireTmdl: true` 需要已安装的校验组件。
 
 失败时退出码为 `1` 且交付目录不创建。JSON 的 `phase` 指明是配置、构建、复核还是写出阶段失败。`--markdown` 输出可独立保存的复核结果与双方回执摘要。Codex 或 DSH 将相同对象传给 `powerbi_refresh`，路径使用绝对值，复核见 `review.reviewMarkdown`。
@@ -126,7 +143,7 @@ node bin/pbip-forge.mjs refresh examples/refresh/block.json --markdown
 
 #### 交付后复验
 
-成功的预审和交付都会返回可移交的 `reviewRecord`。它保存两份回执摘要、规则、严格校验设置和工具版本。把预审 JSON 或其中的 `reviewRecord` 保存到交付目录之外，接收方可在原来复核用的 PBIP Forge 版本上运行下列命令。
+成功的预审和交付都会返回可移交的 `reviewRecord`。它保存两份回执摘要、规则、严格校验设置和工具版本。把预审 JSON 或其中的 `reviewRecord` 保存到交付目录之外。PBIP Forge 1.2.0 可复验 1.1.0 和 1.2.0 的记录，两种版本也可以出现在同一条交付链。复验保留原有摘要。升级时，尚未交付的预审用新版重新执行。
 
 ```powershell
 node bin/pbip-forge.mjs refresh preview-job.json --json | Set-Content -Encoding utf8 review.json
@@ -178,6 +195,13 @@ Markdown 列出本次实际复验的期次、复核范围和摘要。续验报�
 
 Codex 和 DSH 可传入 `includeReviewMarkdown: true`，从结果的 `reviewMarkdown` 字段取得同一份报告。
 
+对于已经把 `chain.json` 和交付目录放进 CI 工作区的团队，可在 PR 作业中运行以下步骤。它会将复验报告写进作业摘要，并把失败退出码交给 GitHub Actions。升级 Forge 时用已验收的摘要继续核对同一条链。
+
+```yaml
+- name: Verify accepted Power BI deliveries
+  shell: bash
+  run: node path/to/pbip-forge/bin/pbip-forge.mjs verify-review-chain chain.json --markdown >> "$GITHUB_STEP_SUMMARY"
+```
 #### 从事件明细更新留存
 
 将 `manifestPath` 换成 `retention` 对象，并提供 `eventsPath`、`cohortFrom`、`observedBefore`，以及需要时的 `columnMap`。基准使用上一次 `retention` 原始输出目录。截止日保持为独占日期，按已完成采集的时间向前推进。
@@ -296,6 +320,16 @@ node bin/pbip-forge.mjs compare-output previous-build new-build --row-keys keys.
 这是生成工程的静态分析。注释与字符串不计作引用，遇到同名字段、公式内可能的临时列名或无法解析的定义时会跳过相应引用，并在 `indirect.*.analysis` 标为 `partial`。计算列、计算组、动态表达式与 DAX 执行结果需要在加载后的模型另行验收。微软的 `INFO.CALCDEPENDENCY` 可用于检查运行中模型的依赖。 [微软 DAX 引用规则](https://learn.microsoft.com/en-us/dax/best-practices/dax-column-measure-references) · [运行中模型的依赖查询](https://learn.microsoft.com/en-us/dax/info-calcdependency-function-dax)
 
 ## 样例指标验收
+
+在已加载对应模型的 Analysis Services 实例上，可以用 ADOMD 执行四列验收查询。每行的 `Pass` 都需为真。脚本输出实际值、预期值和结果，任何失败都会返回退出码 `1`。
+
+```powershell
+pwsh -File tools/test-dax.ps1 -Server localhost:12345 -Database sales-model `
+  -AdomdAssembly /path/to/Microsoft.AnalysisServices.AdomdClient.dll `
+  -Query examples/template-metrics/sales-executive.dax
+```
+
+1.2.0 的七套样例用真实 Analysis Services 17.0.97.16 执行了 34 个指标断言。隔离验收模型沿用生成工程的度量值、关系和列类型，以独立装载的样例数据验证 DAX。Power Query 刷新、原生视觉渲染及点击交互属于单独的 Power BI Desktop 或 Fabric 验收环节。
 
 通过 `templates <ID> --json` 查找 `input.batchExample` 和 `input.metricCheck`。先通过清单生成样例工程，再对加载后的模型运行对应 `.dax` 文件。每行的 `Pass` 应为 `TRUE`。例如，用以下命令生成 SLA 验收工程，然后运行 `examples/template-metrics/service-sla.dax`。
 

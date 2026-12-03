@@ -6,6 +6,7 @@ import { VERSION } from './version.mjs'
 
 const SCHEMA = 'pbip-forge.refresh-review.v1'
 const CHAIN_SCHEMA = 'pbip-forge.review-chain.v1'
+const replayVersions = new Set(['1.1.0', '1.2.0', VERSION])
 const { baselineDir, candidateDir, rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent, includeReviewMarkdown } = compareOutputTool.inputSchema.properties
 export const refreshPolicyProperties = { rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent }
 const sha256 = { type: 'string', pattern: '^[a-fA-F0-9]{64}$' }
@@ -23,12 +24,16 @@ function orderedJson(value) {
   return value
 }
 
-export function createReviewRecord(evidence, requireTmdl, policy) {
-  const content = orderedJson({ schema: SCHEMA, version: VERSION,
+function buildReviewRecord(evidence, requireTmdl, policy, version) {
+  const content = orderedJson({ schema: SCHEMA, version,
     baselineReceiptSha256: evidence.baselineReceiptSha256, candidateReceiptSha256: evidence.candidateReceiptSha256,
     requireTmdl, policy })
   const reviewSha256 = createHash('sha256').update(JSON.stringify(content)).digest('hex')
   return { ...content, reviewSha256 }
+}
+
+export function createReviewRecord(evidence, requireTmdl, policy) {
+  return buildReviewRecord(evidence, requireTmdl, policy, VERSION)
 }
 
 export const verifyReviewTool = {
@@ -69,7 +74,7 @@ export const verifyReviewChainTool = {
 function normalizeRecord(input) {
   if (!isObject(input) || input.schema !== SCHEMA) throw new ForgeError('Invalid or unsupported review record schema')
   if (typeof input.version !== 'string' || !input.version.trim()) throw new ForgeError('Review record requires a tool version')
-  if (input.version !== VERSION) throw new ForgeError(`Review record requires PBIP Forge ${input.version}`)
+  if (!replayVersions.has(input.version)) throw new ForgeError(`Review record requires PBIP Forge ${input.version}`)
   if (Object.keys(input).some(key => !Object.hasOwn(recordProperties, key))) throw new ForgeError('Review record contains an unknown field')
   if (typeof input.requireTmdl !== 'boolean' || !isObject(input.policy)) {
     throw new ForgeError('Review record requires a strict TMDL setting and policy object')
@@ -80,7 +85,7 @@ function normalizeRecord(input) {
   const hashes = Object.fromEntries(['baselineReceiptSha256', 'candidateReceiptSha256', 'reviewSha256']
     .map(name => [name, normalizeReceiptSha256(input[name], name)]))
   if (Object.values(hashes).includes(undefined)) throw new ForgeError('Review record requires all three SHA-256 digests')
-  const record = createReviewRecord(hashes, input.requireTmdl, input.policy)
+  const record = buildReviewRecord(hashes, input.requireTmdl, input.policy, input.version)
   if (record.reviewSha256 !== hashes.reviewSha256) throw new ForgeError('Review record SHA-256 differs from its contents')
   return record
 }

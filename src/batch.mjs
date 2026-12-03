@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { csvCellIssue, INLINE_ROW_LIMIT, normalizeDataType, parseCsv } from './data.mjs'
-import { buildProject, loadSpec } from './forge.mjs'
+import { buildProject, loadSpec, renderImportTable } from './forge.mjs'
+import { copyWithImport, loadExistingProject } from './existing-project.mjs'
 import { validateProject } from './inspect.mjs'
 import { mapCsvColumns } from './csv-column-map.mjs'
 import { loadTemplate, templateRowIssue } from './templates.mjs'
@@ -173,6 +174,11 @@ export async function buildBatch(manifestInput, { outputDir, validate, dryRun = 
   const table = tables[tableIndex]
   if (String(table.mode ?? 'import').toLowerCase() !== 'import') throw new ForgeError('Batch table must use import mode')
   const columns = csvColumns(table)
+  if (inline && manifest.projectPath !== undefined && !isAbsolutePath(manifest.projectPath)) {
+    throw new ForgeError('Provide an absolute projectPath in an inline manifest')
+  }
+  const existing = manifest.projectPath === undefined ? undefined
+    : await loadExistingProject(requirePath(manifest.projectPath, 'an existing PBIP path', folder), tableName)
 
   const checks = []
   for (const variant of variants) checks.push(await inspectCsv(variant, columns, preset?.id))
@@ -199,16 +205,21 @@ export async function buildBatch(manifestInput, { outputDir, validate, dryRun = 
           const value = row[position]
           return columns[j].type === 'string' || value.trim() ? value : null
         }))
+        const variantTable = { ...table, csv: undefined, excel: undefined, expression: undefined, header: false, rows }
         const variantTables = [...tables]
-        variantTables[tableIndex] = { ...table, csv: undefined, excel: undefined, expression: undefined, header: false, rows }
+        variantTables[tableIndex] = variantTable
         const variantSpec = { ...spec, overwrite: false, model: { ...spec.model, tables: variantTables } }
-        const result = await buildProject({ spec: variantSpec, specPath }, {
-          outputDir: path.join(stagingDir, variant.id), identity: [id, variant.id], validate: requireTmdl ? false : validate,
+        const outputDir = path.join(stagingDir, variant.id)
+        const result = existing ? {
+          ok: true, project: await copyWithImport(existing, outputDir, await renderImportTable(variantTable)), warnings: [],
+        } : await buildProject({ spec: variantSpec, specPath }, {
+          outputDir, identity: [id, variant.id], validate: requireTmdl ? false : validate,
         })
         if (!result.ok) throw new ForgeError(result.validation.tmdl.error ?? 'Project validation failed')
-        const inspected = requireTmdl ? await validateProject(result.project, { requireTmdl: true }) : undefined
+        const inspected = requireTmdl || (existing && validate !== false)
+          ? await validateProject(result.project, { requireTmdl }) : undefined
         if (inspected && !inspected.ok) throw new ForgeError(inspected.errors[0], inspected.errors)
-        if (inspected && inspected.validation.bindings.status !== 'passed') {
+        if (requireTmdl && inspected.validation.bindings.status !== 'passed') {
           throw new ForgeError('Written report field bindings could not be verified', inspected.validation.bindings.unverified)
         }
         results.push({
@@ -245,6 +256,7 @@ export const batchTool = {
         properties: {
           id: { type: 'string', description: 'Portable lowercase batch ID.' },
           templateId: { type: 'string', description: 'Built-in template ID.' },
+          projectPath: { type: 'string', description: 'Absolute path to a PBIP to copy before replacing its matching import partition.' },
           variants: {
             type: 'array',
             minItems: 1,

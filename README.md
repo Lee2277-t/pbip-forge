@@ -69,6 +69,8 @@ node examples/refresh/walkthrough.mjs refresh-demo
 
 输出两版可编辑 PBIP、通过和被拦截的 Markdown 复核报告，以及接收方复验结果。 [查看样例产物](docs/WORKFLOW-VERIFICATION.md#完整交付样例)
 
+已有 PBIP 也可作为批次母版。用 `projectPath` 指向工程，Forge 会复制报表和模型后替换一个符合 CSV 合同的导入分区。 [接入条件与示例](docs/WORKFLOW-VERIFICATION.md#接入已有-pbip)
+
 例行报表更新可用 `refresh`，支持批量 CSV 和事件留存。任务可锁定已验收的上一版回执摘要，只有回执、数据范围及配置的业务键和总额检查通过后，才写出交付目录。Codex 与 DSH 可调用 `powerbi_refresh`。 [更新任务配置与验收示例](docs/WORKFLOW-VERIFICATION.md#通过检查后再交付)
 
 需要先人工复核时，设置 `reviewOnly: true`，正式交付时用 `reviewSha256` 锁定已复核的回执、规则和严格校验设置。 [先复核再交付](docs/WORKFLOW-VERIFICATION.md#先复核再交付)
