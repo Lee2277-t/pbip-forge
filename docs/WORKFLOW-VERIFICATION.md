@@ -34,6 +34,31 @@ node bin/pbip-forge.mjs verify-output "<批量或留存输出目录>" --json
 
 Codex 和 DSH 调用 `powerbi_batch` 或 `powerbi_retention` 时，请传入布尔值 `dryRun: true` 做预检。工具会在写入前报出拼错或未知的请求参数。
 
+## 完整交付样例
+
+在仓库根目录运行下面的命令。发布包解压后，仓库根目录是其中的 `pbip-forge` 文件夹。用 Node.js 20 或更新版本即可运行，示例数据已经随包提供。输出目录需使用一个尚未存在的路径。
+
+```powershell
+node examples/refresh/walkthrough.mjs refresh-demo
+```
+
+样例给销售数据追加一行 25,000 的营收。首次复核使用 30,000 的变动上限，交付时按复核摘要锁定候选和规则。随后接收方在原文件上复验。最后用 20,000 的上限重跑更新，业务规则会阻止新交付。
+
+| 产物 | 用途 |
+| --- | --- |
+| `baseline/` 和 `current/` | 更新前后的可编辑 PBIP 及各自的交付回执 |
+| `accepted-review.md` 和 `accepted-review.json` | 供人阅读的复核报告及可移交的复核记录 |
+| `replay.json` | 接收方复验结果，含两份回执的核对结果 |
+| `blocked-review.md` | 超限拦截证据。复核报告中的 `numeric-delta-limit` 指出营收变化超限 |
+| CSV、批次清单和 `*-job.json` | 用来生成和复验样例的输入 |
+
+从输出目录可单独复验这两份交付。以下命令沿用样例中的 `refresh-demo` 目录。
+
+```powershell
+cd refresh-demo
+node ../bin/pbip-forge.mjs verify-review accepted-review.json baseline current --json
+```
+
 ## 两版交付核对
 
 每次例行更新写到一个新目录，保留相同的批次 ID 和变体 ID。将上一版传为基准，新交付传为候选。命令验证两份目录后按输入 ID 和相对文件路径列出增删与修改。内嵌数据表的变化会附带前后行数。Agent 可以用 `powerbi_compare_output`，参数为 `baselineDir`、`candidateDir` 和可选的 `expectDataOnly`。

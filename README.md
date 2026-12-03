@@ -61,6 +61,14 @@ node bin/pbip-forge.mjs retention examples/retention-events.csv --cohort-from 20
 
 ## 交付校验
 
+用随包的合成销售数据，可以在一个新目录里跑完预审、交付、接收方复验和超限拦截。
+
+```powershell
+node examples/refresh/walkthrough.mjs refresh-demo
+```
+
+输出两版可编辑 PBIP、通过和被拦截的 Markdown 复核报告，以及接收方复验结果。 [查看样例产物](docs/WORKFLOW-VERIFICATION.md#完整交付样例)
+
 例行报表更新可用 `refresh`，支持批量 CSV 和事件留存。任务可锁定已验收的上一版回执摘要，只有回执、数据范围及配置的业务键和总额检查通过后，才写出交付目录。Codex 与 DSH 可调用 `powerbi_refresh`。 [更新任务配置与验收示例](docs/WORKFLOW-VERIFICATION.md#通过检查后再交付)
 
 需要先人工复核时，设置 `reviewOnly: true`，正式交付时用 `reviewSha256` 锁定已复核的回执、规则和严格校验设置。 [先复核再交付](docs/WORKFLOW-VERIFICATION.md#先复核再交付)
@@ -398,6 +406,8 @@ node bin/pbip-forge.mjs batch examples/sales-template-batch.json --output ./sale
 ```
 
 Use `compare-output` with successive deliveries to review changes to business keys, numeric totals, DAX dependencies, and report properties. [Workflow examples](docs/WORKFLOW-VERIFICATION.md)
+
+Run `node examples/refresh/walkthrough.mjs refresh-demo` to preview, deliver, and replay a synthetic sales update, then see a stricter revenue rule reject it. [Walkthrough outputs](docs/WORKFLOW-VERIFICATION.md#完整交付样例)
 
 **Three entry points, one core:**
 

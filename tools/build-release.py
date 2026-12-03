@@ -25,6 +25,15 @@ node bin/pbip-forge.mjs batch examples/sales-template-batch.json --dry-run --jso
 node bin/pbip-forge.mjs verify-output "../Starter Reports/sales-executive" --json
 ```
 
+Try the complete delivery walkthrough from the same folder.
+
+```text
+node examples/refresh/walkthrough.mjs ../refresh-demo
+```
+
+It writes the baseline and updated sales reports, the accepted review and replay evidence,
+and a review showing how a stricter revenue limit blocks delivery.
+
 示例均使用合成数据。解压整个压缩包后，可在 Windows Power BI Desktop 中打开报表。
 工具安装和严格校验的步骤见 [README](pbip-forge/README.md)。
 '''
