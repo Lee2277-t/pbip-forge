@@ -87,11 +87,12 @@ export async function copyWithImport(source, directory, replacement) {
       filter: async file => {
         const entry = await lstat(file)
         if (!entry.isDirectory() && !entry.isFile()) throw new ForgeError(`Source project contains a link or unsupported file: ${path.basename(file)}`)
-        if (path.basename(file) !== '.pbi') return true
-        if (entry.isDirectory() && (await readdir(file)).includes('unappliedChanges.json')) {
+        if (path.basename(path.dirname(file)) !== '.pbi') return true
+        const name = path.basename(file)
+        if (name === 'unappliedChanges.json') {
           throw new ForgeError('Apply the pending Power Query changes in the source project before copying it')
         }
-        return false
+        return name !== 'cache.abf' && name !== 'localSettings.json'
       } })
   }
   const project = path.join(directory, path.basename(source.project))

@@ -1199,6 +1199,8 @@ try {
     const localCache = path.join(projectDir, `${name}.SemanticModel`, '.pbi')
     await fs.mkdir(localCache)
     await fs.writeFile(path.join(localCache, 'cache.abf'), 'old cache')
+    await fs.writeFile(path.join(localCache, 'localSettings.json'), '{}')
+    await fs.writeFile(path.join(localCache, 'daxQueries.json'), '{}')
     const snapshot = await treeBytes(projectDir)
     await fs.writeFile(file('adopt.json'), JSON.stringify({ ...manifest, projectPath: path.relative(directory, project) }))
     const strict = process.env.PBIP_FORGE_TMDL_DIR ? ['--require-tmdl'] : []
@@ -1206,6 +1208,7 @@ try {
     assert.deepEqual(await treeBytes(projectDir), snapshot)
     const files = await treeBytes(path.dirname(adopted.variants[0].project))
     delete snapshot[path.relative(projectDir, path.join(localCache, 'cache.abf'))]
+    delete snapshot[path.relative(projectDir, path.join(localCache, 'localSettings.json'))]
     assert.deepEqual(Object.keys(files).sort(), Object.keys(snapshot).sort())
     for (const [relative, bytes] of Object.entries(snapshot)) {
       if (relative !== relativeTable) assert.deepEqual(files[relative], bytes, relative)

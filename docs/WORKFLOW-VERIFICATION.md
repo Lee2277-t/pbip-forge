@@ -113,7 +113,7 @@ node bin/pbip-forge.mjs refresh refresh.json --json
 }
 ```
 
-输入工程须使用一个本地 PBIR 报表及其相邻的 TMDL 模型。目标表须有一个使用多行 M 表达式的导入分区，且数据列的来源名称与类型同合同一致。Forge 将该分区的 M 数据表达式换成 CSV 对应的内嵌数据。报表、模型定义和工程文件的其他内容保持原样。工作副本的本地 `.pbi` 缓存会重新生成，待应用的 Power Query 改动会阻止批次。
+输入工程须使用一个本地 PBIR 报表及其相邻的 TMDL 模型。目标表须有一个使用多行 M 表达式的导入分区，且数据列的来源名称与类型同合同一致。Forge 将该分区的 M 数据表达式换成 CSV 对应的内嵌数据。报表、模型定义和保存的查询保留。工作副本由 Power BI 重新生成机器专用的 `cache.abf` 和 `localSettings.json`，待应用的 Power Query 改动会阻止批次。
 
 初次用 `batch ... --require-tmdl` 生成有回执的基准。以后用同一份母版和更新后的 CSV 运行 `refresh`。母版中的报表、度量值和其他定义变化会进入正常的交付复核。
 
