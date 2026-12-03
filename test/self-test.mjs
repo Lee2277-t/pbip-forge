@@ -849,6 +849,9 @@ try {
     for (const key of ['outputDir', 'variants', 'receipt']) assert.equal(preview[key], undefined)
     assert.equal(preview.review.candidate.receipt, undefined)
     assert.match(preview.review.evidence.candidateReceiptSha256, /^[a-f0-9]{64}$/)
+    const reviewSha256 = preview.review.evidence.reviewSha256
+    assert.match(reviewSha256, /^[a-f0-9]{64}$/)
+    assert.match(preview.review.reviewMarkdown, new RegExp(reviewSha256))
     assert.ok((await fs.readdir(file('tmp'))).every(name => !name.startsWith('.pbip-refresh-')))
     const approvedHash = preview.review.evidence.candidateReceiptSha256
 
@@ -868,10 +871,44 @@ try {
       return true
     })
     await assert.rejects(fs.access(file('destination')), { code: 'ENOENT' })
+    const expectReviewMismatch = async (inputs, destination, checked) => {
+      await assert.rejects(refresh({ ...inputs, outputDir: destination }), error => {
+        assert.equal(error.code, 1)
+        const blocked = JSON.parse(error.stdout)
+        assert.equal(blocked.phase, 'review')
+        assert.equal(blocked.review.reviewPin.status, 'mismatch')
+        assert.match(blocked.review.reviewMarkdown, /Blocked by review fingerprint/)
+        checked(blocked.review)
+        return true
+      })
+      await assert.rejects(fs.access(file(destination)), { code: 'ENOENT' })
+    }
+    await expectReviewMismatch({ baselineReceiptSha256: undefined, reviewSha256 }, 'changed-candidate', review => {
+      assert.notEqual(review.evidence.candidateReceiptSha256, approvedHash)
+    })
     await setRevenue(101)
-    const delivered = await refresh({ candidateReceiptSha256: approvedHash.toUpperCase(), outputDir: 'destination' })
+    const alteredPolicy = structuredClone(job.policy)
+    alteredPolicy.rowKeys[0].numericTotals[0].maxAbsoluteRowDelta = '6'
+    await expectReviewMismatch({ candidateReceiptSha256: approvedHash, reviewSha256, policy: alteredPolicy }, 'different-rules', review => {
+      assert.equal(review.baselinePin.status, 'matched')
+      assert.equal(review.candidatePin.status, 'matched')
+    })
+    if (process.env.PBIP_FORGE_TMDL_DIR) {
+      const strict = await refresh({ reviewOnly: true, requireTmdl: true })
+      assert.equal(strict.ok, true, strict.error)
+      assert.equal(strict.review.evidence.candidateReceiptSha256, approvedHash)
+      assert.notEqual(strict.review.evidence.reviewSha256, reviewSha256)
+      await expectReviewMismatch({ requireTmdl: false, reviewSha256: strict.review.evidence.reviewSha256 }, 'disabled-strict', review => {
+        assert.equal(review.evidence.reviewSha256, reviewSha256)
+      })
+    }
+    const reordered = { rowKeys: [{ numericTotals: [{ maxAbsoluteRowDelta: '5', column: 'Revenue' }],
+      columns: ['Date', 'Region', 'Channel'], table: 'Sales' }] }
+    const delivered = await refresh({ candidateReceiptSha256: approvedHash.toUpperCase(), reviewSha256: reviewSha256.toUpperCase(),
+      policy: reordered, outputDir: 'destination' })
     assert.equal(delivered.ok, true, delivered.error)
     assert.equal(delivered.review.candidatePin.status, 'matched')
+    assert.equal(delivered.review.reviewPin.status, 'matched')
     assert.equal((await run('verify-output', 'destination')).receiptSha256, approvedHash)
     await assert.rejects(run('compare-output', 'baseline', 'destination', '--candidate-receipt-sha256', newerPreview.review.evidence.candidateReceiptSha256), error => {
       assert.equal(error.code, 1)

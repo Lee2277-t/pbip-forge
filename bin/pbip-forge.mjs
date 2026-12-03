@@ -382,6 +382,7 @@ async function main() {
         console.log(`Review passed (${result.review.scope})`)
         console.log(`Baseline receipt SHA-256 ${result.review.evidence.baselineReceiptSha256}`)
         console.log(`Candidate receipt SHA-256 ${result.review.evidence.candidateReceiptSha256}`)
+        console.log(`Review SHA-256 ${result.review.evidence.reviewSha256}`)
       } else console.log(`Delivered ${result.variants?.length ?? 1} project(s) in ${result.outputDir} (${result.review.scope})`)
       for (const warning of result.warnings) console.log(`  warning: ${warning}`)
     }

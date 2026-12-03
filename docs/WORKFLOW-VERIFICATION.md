@@ -93,11 +93,11 @@ node bin/pbip-forge.mjs refresh examples/refresh/block.json --markdown
 
 #### 先复核再交付
 
-在现有 `refresh` 任务顶层加入 `"reviewOnly": true`，可以先运行完整复核。此时 `outputDir` 可省略。临时候选会清理，JSON 仍保留 `review.evidence.baselineReceiptSha256`、`review.evidence.candidateReceiptSha256` 和复核报告。
+在现有 `refresh` 任务顶层加入 `"reviewOnly": true`，可以先运行完整复核。此时 `outputDir` 可省略。临时候选会清理，JSON 和 Markdown 保留复核结果和摘要。
 
-接受复核结果后，将这两个摘要作为任务顶层的 `baselineReceiptSha256` 和 `candidateReceiptSha256`，去掉 `reviewOnly` 并填写新的 `outputDir`。再次运行同一命令，候选回执匹配后才能交付。源 CSV、模板或留存日期变动导致回执摘要变化时，`review.candidatePin` 会给出预期与观测值。
+接受复核结果后，从 `review.evidence` 取出 `reviewSha256`，作为任务顶层的 `reviewSha256` 传入，去掉 `reviewOnly` 并填写新的 `outputDir`。这个摘要涵盖两份回执、`policy`、`requireTmdl` 和 PBIP Forge 版本。调整 JSON 对象的属性顺序仍可匹配。更换任一回执、放宽规则或改动严格校验设置会被拦截，`review.reviewPin` 会列出预期与观测值。
 
-两次都用 `refresh <任务.json> --json`，或把同一配置传给 Codex、DSH 的 `powerbi_refresh`。已有两份交付时，可用 `compare-output --candidate-receipt-sha256 <已复核摘要>` 单独核对候选。保存两份摘要时沿用同一份复核结果。
+两次都用 `refresh <任务.json> --json`，或把同一配置传给 Codex、DSH 的 `powerbi_refresh`。也可继续传入 `baselineReceiptSha256` 和 `candidateReceiptSha256` 分别锁定两份回执。已有两份交付时，用 `compare-output --candidate-receipt-sha256 <已复核摘要>` 单独核对候选回执。
 
 #### 从事件明细更新留存
 

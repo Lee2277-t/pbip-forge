@@ -63,7 +63,7 @@ node bin/pbip-forge.mjs retention examples/retention-events.csv --cohort-from 20
 
 例行报表更新可用 `refresh`，支持批量 CSV 和事件留存。任务可锁定已验收的上一版回执摘要，只有回执、数据范围及配置的业务键和总额检查通过后，才写出交付目录。Codex 与 DSH 可调用 `powerbi_refresh`。 [更新任务配置与验收示例](docs/WORKFLOW-VERIFICATION.md#通过检查后再交付)
 
-需要先人工复核时，设置 `reviewOnly: true` 取得候选回执摘要，正式交付时用 `candidateReceiptSha256` 锁定已复核版本。 [先复核再交付](docs/WORKFLOW-VERIFICATION.md#先复核再交付)
+需要先人工复核时，设置 `reviewOnly: true`，正式交付时用 `reviewSha256` 锁定已复核的回执、规则和严格校验设置。 [先复核再交付](docs/WORKFLOW-VERIFICATION.md#先复核再交付)
 
 `batch` 和 `retention` 的输出随附 `build-receipt.json`，记录输入与交付文件的 SHA-256。复制、解压或传输整个输出目录后，运行 `verify-output` 可定位新增、缺失和被修改的文件，包括换绑到另一个有效指标的图表。Codex 与 DSH 可调用 `powerbi_verify_output`。
 

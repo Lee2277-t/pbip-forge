@@ -20,12 +20,13 @@ const scopes = new Map([
 ])
 
 export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
-  const { baseline, candidate, evidence, baselinePin, candidatePin, retentionWindow, rowPolicy, keyPolicy } = result
+  const { baseline, candidate, evidence, baselinePin, candidatePin, reviewPin, requireTmdl, retentionWindow, rowPolicy, keyPolicy } = result
   const pins = [['Baseline', baselinePin], ['Candidate', candidatePin]]
   const pinMismatch = pins.find(([, pin]) => pin?.status === 'mismatch')
   let outcome = 'Comparison incomplete'
   if (result.scope) outcome = result.ok ? scopes.get(result.scope) : 'Blocked by review checks'
   if (pinMismatch) outcome = `Blocked by ${pinMismatch[0].toLowerCase()} receipt pin`
+  if (reviewPin?.status === 'mismatch') outcome = 'Blocked by review fingerprint'
   const lines = ['# PBIP Forge delivery review', '', `**${outcome}**`]
   if (result.scope) {
     lines.push('', `${result.inputs.length} input change(s) and ${result.files.length} file change(s).`)
@@ -47,6 +48,11 @@ export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
   for (const [label, pin] of pins) {
     if (pin) table(lines, `${label} receipt pin`, ['Expected SHA-256', 'Observed SHA-256', 'Outcome'], [[
       pin.expectedSha256, pin.observedSha256, pin.status,
+    ]])
+  }
+  if (evidence?.reviewSha256) {
+    table(lines, 'Refresh review fingerprint', ['Observed SHA-256', 'Expected SHA-256', 'Strict TMDL', 'Outcome'], [[
+      evidence.reviewSha256, reviewPin?.expectedSha256, requireTmdl ? 'Required' : 'Optional', reviewPin?.status ?? 'Recorded',
     ]])
   }
   if (retentionWindow) {

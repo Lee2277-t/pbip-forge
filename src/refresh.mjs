@@ -1,10 +1,13 @@
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { buildBatch, requireNewDirectory } from './batch.mjs'
 import { compareOutput, compareOutputTool, normalizeReceiptSha256, RECEIPT_FILE } from './receipt.mjs'
 import { buildRetention, retentionTool } from './retention.mjs'
+import { renderReviewMarkdown } from './review-markdown.mjs'
 import { ForgeError, isObject } from './util.mjs'
+import { VERSION } from './version.mjs'
 
 const { rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent, baselineReceiptSha256, candidateReceiptSha256 } = compareOutputTool.inputSchema.properties
 const policyProperties = { rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent }
@@ -13,7 +16,7 @@ const retentionProperties = { eventsPath, cohortFrom, observedBefore, columnMap 
 
 export const refreshTool = {
   name: 'powerbi_refresh',
-  description: 'Review or deliver a batch or event-retention update after checking it against a verified previous delivery. Use reviewOnly to review a candidate receipt before delivery.',
+  description: 'Review or deliver a batch or event-retention update. Use reviewOnly to review the receipts and policy, and reviewSha256 to require that same review before delivery.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -22,6 +25,7 @@ export const refreshTool = {
       baselineDir: { type: 'string', description: 'Path to the previous delivery from the same workflow.' },
       baselineReceiptSha256,
       candidateReceiptSha256,
+      reviewSha256: { type: 'string', pattern: '^[a-fA-F0-9]{64}$', description: 'Expected fingerprint of the accepted receipts, policy, and strict validation setting.' },
       reviewOnly: { type: 'boolean', description: 'Build and compare a temporary candidate without writing a delivery.' },
       outputDir: { type: 'string', description: 'New delivery directory outside the baseline. Required for delivery.' },
       requireTmdl: { type: 'boolean', description: 'Require the TMDL serializer and written field-binding checks.' },
@@ -43,6 +47,19 @@ async function resolvedWritePath(file) {
   }
 }
 
+function orderedJson(value) {
+  if (Array.isArray(value)) return value.map(orderedJson)
+  if (isObject(value)) return Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJson(value[key])]))
+  return value
+}
+
+function fingerprintReview(evidence, requireTmdl, policy) {
+  const record = { schema: 'pbip-forge.refresh-review.v1', version: VERSION,
+    baselineReceiptSha256: evidence.baselineReceiptSha256, candidateReceiptSha256: evidence.candidateReceiptSha256,
+    requireTmdl, policy }
+  return createHash('sha256').update(JSON.stringify(orderedJson(record))).digest('hex')
+}
+
 export async function runRefresh(args, baseDir = process.cwd()) {
   let stage
   let phase = 'setup'
@@ -54,6 +71,7 @@ export async function runRefresh(args, baseDir = process.cwd()) {
     const { manifestPath, retention, requireTmdl = false, reviewOnly = false, policy = {} } = args
     const pinnedBaseline = normalizeReceiptSha256(args.baselineReceiptSha256, 'baselineReceiptSha256')
     const pinnedCandidate = normalizeReceiptSha256(args.candidateReceiptSha256, 'candidateReceiptSha256')
+    const pinnedReview = normalizeReceiptSha256(args.reviewSha256, 'reviewSha256')
     if (typeof requireTmdl !== 'boolean') throw new ForgeError('requireTmdl must be a boolean')
     if (typeof reviewOnly !== 'boolean') throw new ForgeError('reviewOnly must be a boolean')
     if (!isObject(policy)) throw new ForgeError('Provide a refresh policy object')
@@ -97,12 +115,26 @@ export async function runRefresh(args, baseDir = process.cwd()) {
     phase = 'review'
     const { candidate, ...proof } = await compareOutput({
       ...policy, baselineDir, baselineReceiptSha256: pinnedBaseline, candidateDir, candidateReceiptSha256: pinnedCandidate,
-      expectDataOnly: true, includeReviewMarkdown: true,
+      expectDataOnly: true,
     })
     const review = candidate ? { ...proof, candidate: {
-      ok: candidate.ok, expectedFiles: candidate.expectedFiles, actualFiles: candidate.actualFiles,
+      ok: candidate.ok, workflow: candidate.workflow, expectedFiles: candidate.expectedFiles, actualFiles: candidate.actualFiles,
       issues: candidate.issues, error: candidate.error,
     } } : proof
+    if (review.ok) {
+      const observedSha256 = fingerprintReview(review.evidence, requireTmdl, policy)
+      review.evidence.reviewSha256 = observedSha256
+      review.requireTmdl = requireTmdl
+      if (pinnedReview !== undefined) {
+        const matched = pinnedReview === observedSha256
+        review.reviewPin = { expectedSha256: pinnedReview, observedSha256, status: matched ? 'matched' : 'mismatch' }
+        if (!matched) {
+          review.ok = false
+          review.error = 'The refresh review SHA-256 differs from the pinned value'
+        }
+      }
+    }
+    review.reviewMarkdown = renderReviewMarkdown(review, { expectDataOnly: true })
     if (!review.ok) return { ok: false, phase, error: review.error, review, warnings }
 
     warnings.push(...(built.warnings ?? []))

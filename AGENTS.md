@@ -45,7 +45,7 @@ When handing off an unedited batch or retention directory, keep its
 after copying or extracting it.
 For scheduled updates, build into a new directory with the same batch and variant IDs.
 Use `powerbi_refresh` or `refresh <job.json> --json` when an update must pass comparison checks before delivery. Pass `manifestPath` for a batch or a `retention` object with the event path and observation dates. Provide `baselineDir`, `outputDir`, and any controls in `policy`. When a trusted digest was recorded at acceptance, pass it as `baselineReceiptSha256`. Check `review` after the call. For event retention, keep the accepted `cohortFrom` and advance `observedBefore` only through complete source coverage. Check `review.retentionWindow.status` when using older receipts.
-For a preview, set `reviewOnly: true` and download or retain the `review.evidence` digests. When the intended reviewer accepts the update, use those digests as `baselineReceiptSha256` and `candidateReceiptSha256` on the delivery request.
+For a preview, set `reviewOnly: true`. When the intended reviewer accepts the update, pass `review.evidence.reviewSha256` as `reviewSha256` on delivery. The fingerprint covers both receipts, the policy, and `requireTmdl`.
 Use `powerbi_compare_output` or `compare-output <baseline> <candidate> --json` to review
 the difference. Set `expectDataOnly: true` or `--expect-data-only` when the workflow
 requires the report and model definition to remain stable.
