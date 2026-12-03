@@ -39,7 +39,7 @@ Usage:
   pbip-forge verify-output <generated-dir> [--json]
   pbip-forge refresh <job.json> [--json | --markdown]
   pbip-forge compare-output <baseline-dir> <candidate-dir> [--expect-data-only] [--json | --markdown]
-              [--baseline-receipt-sha256 <hex>]
+              [--baseline-receipt-sha256 <hex>] [--candidate-receipt-sha256 <hex>]
               [--max-removed-row-percent <number>] [--row-keys <json-file>] [--max-removed-key-percent <number>] [--row-locations]
   pbip-forge open <project.pbip>
   pbip-forge config <client>
@@ -80,7 +80,8 @@ function parseArgs(argv) {
     }
     if (key === 'spec' || key === 'specPath' || key === 'output' || key === 'o' || key === 'target' || key === 'client' || key === 'template'
       || key === 'cohort-from' || key === 'observed-before' || key === 'max-removed-row-percent'
-      || key === 'row-keys' || key === 'max-removed-key-percent' || key === 'column-map' || key === 'baseline-receipt-sha256') {
+      || key === 'row-keys' || key === 'max-removed-key-percent' || key === 'column-map'
+      || key === 'baseline-receipt-sha256' || key === 'candidate-receipt-sha256') {
       const value = argv[++i]
       if (value === undefined || value.startsWith('--')) throw new ForgeError(`Provide a value for ${token}`)
       args.flags[key === 'o' ? 'output' : key] = value
@@ -218,7 +219,8 @@ async function main() {
   if (args.flags['require-tmdl'] && args.flags.validate === false) throw new ForgeError('--require-tmdl cannot be combined with --no-validate')
   if (args.flags['expect-data-only'] && command !== 'compare-output') throw new ForgeError('--expect-data-only is supported by compare-output')
   if (args.flags['column-map'] !== undefined && command !== 'retention') throw new ForgeError('--column-map is supported by retention')
-  for (const flag of ['max-removed-row-percent', 'row-keys', 'max-removed-key-percent', 'baseline-receipt-sha256', 'row-locations']) {
+  for (const flag of ['max-removed-row-percent', 'row-keys', 'max-removed-key-percent',
+    'baseline-receipt-sha256', 'candidate-receipt-sha256', 'row-locations']) {
     if (args.flags[flag] !== undefined && command !== 'compare-output') throw new ForgeError(`--${flag} is supported by compare-output`)
   }
   if (args.flags.markdown && !['compare-output', 'refresh'].includes(command)) throw new ForgeError('--markdown is supported by compare-output and refresh')
@@ -376,7 +378,11 @@ async function main() {
     if (args.flags.markdown) process.stdout.write(result.review?.reviewMarkdown ?? renderReviewMarkdown(result))
     else if (args.flags.json) console.log(JSON.stringify(result, null, 2))
     else if (result.ok) {
-      console.log(`Delivered ${result.variants?.length ?? 1} project(s) in ${result.outputDir} (${result.review.scope})`)
+      if (result.reviewOnly) {
+        console.log(`Review passed (${result.review.scope})`)
+        console.log(`Baseline receipt SHA-256 ${result.review.evidence.baselineReceiptSha256}`)
+        console.log(`Candidate receipt SHA-256 ${result.review.evidence.candidateReceiptSha256}`)
+      } else console.log(`Delivered ${result.variants?.length ?? 1} project(s) in ${result.outputDir} (${result.review.scope})`)
       for (const warning of result.warnings) console.log(`  warning: ${warning}`)
     }
     else console.error(`Refresh stopped during ${result.phase}: ${result.error}`)
@@ -387,7 +393,8 @@ async function main() {
     if (args.flags.markdown && args.flags.json) throw new ForgeError('Choose either --json or --markdown')
     if (args.flags.markdown && args.flags['row-locations']) throw new ForgeError('--row-locations is available in text or JSON output')
     if (args._.length !== 3) throw new ForgeError('compare-output requires exactly two delivery directories')
-    const supported = new Set(['json', 'markdown', 'expect-data-only', 'row-keys', 'max-removed-row-percent', 'max-removed-key-percent', 'baseline-receipt-sha256', 'row-locations'])
+    const supported = new Set(['json', 'markdown', 'expect-data-only', 'row-keys', 'max-removed-row-percent', 'max-removed-key-percent',
+      'baseline-receipt-sha256', 'candidate-receipt-sha256', 'row-locations'])
     const unexpected = Object.keys(args.flags).find(flag => !supported.has(flag))
     if (unexpected) throw new ForgeError(`Unsupported compare-output option: ${unexpected === 'validate' ? '--no-validate' : `--${unexpected}`}`)
     let rowKeys
@@ -406,6 +413,7 @@ async function main() {
     const result = await compareOutput({
       baselineDir: args._[1], candidateDir: args._[2], expectDataOnly: args.flags['expect-data-only'], rowKeys,
       baselineReceiptSha256: args.flags['baseline-receipt-sha256'],
+      candidateReceiptSha256: args.flags['candidate-receipt-sha256'],
       maxRemovedRowPercent: percent(args.flags['max-removed-row-percent']),
       maxRemovedKeyPercent: percent(args.flags['max-removed-key-percent']),
       includeReviewMarkdown: args.flags.markdown,

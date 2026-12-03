@@ -91,6 +91,14 @@ node bin/pbip-forge.mjs refresh examples/refresh/block.json --markdown
 
 验收上一版时，保存 `verify-output --json` 返回的 `receiptSha256`，并与交付目录分开保管。将该摘要填入 `refresh` 任务顶层的 `baselineReceiptSha256`。也可在单独复核时传入 `compare-output --baseline-receipt-sha256 <已保存摘要>`，Codex 和 DSH 使用同名的 `baselineReceiptSha256` 参数。摘要不一致时，即使当前目录的文件和它自己的回执相符，也会拦截。JSON 的 `baselinePin` 和 Markdown 复核表会列出预期与观测值。只在接受一次新交付后更新已保存的摘要。
 
+#### 先复核再交付
+
+在现有 `refresh` 任务顶层加入 `"reviewOnly": true`，可以先运行完整复核。此时 `outputDir` 可省略。临时候选会清理，JSON 仍保留 `review.evidence.baselineReceiptSha256`、`review.evidence.candidateReceiptSha256` 和复核报告。
+
+接受复核结果后，将这两个摘要作为任务顶层的 `baselineReceiptSha256` 和 `candidateReceiptSha256`，去掉 `reviewOnly` 并填写新的 `outputDir`。再次运行同一命令，候选回执匹配后才能交付。源 CSV、模板或留存日期变动导致回执摘要变化时，`review.candidatePin` 会给出预期与观测值。
+
+两次都用 `refresh <任务.json> --json`，或把同一配置传给 Codex、DSH 的 `powerbi_refresh`。已有两份交付时，可用 `compare-output --candidate-receipt-sha256 <已复核摘要>` 单独核对候选。保存两份摘要时沿用同一份复核结果。
+
 #### 从事件明细更新留存
 
 将 `manifestPath` 换成 `retention` 对象，并提供 `eventsPath`、`cohortFrom`、`observedBefore`，以及需要时的 `columnMap`。基准使用上一次 `retention` 原始输出目录。截止日保持为独占日期，按已完成采集的时间向前推进。

@@ -115,12 +115,17 @@ export async function verifyOutput(outputDir) {
   return (await inspectOutput(outputDir)).result
 }
 
-export function normalizeBaselineReceiptSha256(value) {
+export function normalizeReceiptSha256(value, field) {
   if (value === undefined) return undefined
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) {
-    throw new ForgeError('baselineReceiptSha256 must be a 64-character SHA-256 hex digest')
+    throw new ForgeError(`${field} must be a 64-character SHA-256 hex digest`)
   }
   return value.toLowerCase()
+}
+
+function receiptPin(expectedSha256, observedSha256) {
+  return { expectedSha256, observedSha256,
+    status: observedSha256 === undefined ? 'unavailable' : observedSha256 === expectedSha256 ? 'matched' : 'mismatch' }
 }
 
 async function verifiedText(dir, file, expected) {
@@ -294,7 +299,8 @@ async function compareDeliveries(args) {
   try {
     const { baselineDir, candidateDir, expectDataOnly = false, maxRemovedRowPercent, rowKeys, maxRemovedKeyPercent,
       includeRowLocations = false } = args ?? {}
-    const pinned = normalizeBaselineReceiptSha256(args.baselineReceiptSha256)
+    const pinnedBaseline = normalizeReceiptSha256(args.baselineReceiptSha256, 'baselineReceiptSha256')
+    const pinnedCandidate = normalizeReceiptSha256(args.candidateReceiptSha256, 'candidateReceiptSha256')
     if (typeof expectDataOnly !== 'boolean') throw new ForgeError('expectDataOnly must be a boolean')
     if (typeof includeRowLocations !== 'boolean') throw new ForgeError('includeRowLocations must be a boolean')
     requirePercent('maxRemovedRowPercent', maxRemovedRowPercent)
@@ -306,18 +312,21 @@ async function compareDeliveries(args) {
     const [baseline, candidate] = outcomes.map(outcome => outcome.status === 'fulfilled'
       ? outcome.value.result : { ok: false, error: outcome.reason.message })
     const evidence = { baselineReceiptSha256: baseline.receiptSha256, candidateReceiptSha256: candidate.receiptSha256 }
-    const pin = pinned === undefined ? {} : { baselinePin: {
-      expectedSha256: pinned, observedSha256: baseline.receiptSha256,
-      status: baseline.receiptSha256 === undefined ? 'unavailable' : baseline.receiptSha256 === pinned ? 'matched' : 'mismatch',
-    } }
-    if (!baseline.ok || !candidate.ok) {
-      return { ok: false, error: 'Both deliveries must pass receipt verification', baseline, candidate, evidence, ...pin }
+    const verification = { baseline, candidate, evidence,
+      ...(pinnedBaseline === undefined ? {} : { baselinePin: receiptPin(pinnedBaseline, baseline.receiptSha256) }),
+      ...(pinnedCandidate === undefined ? {} : { candidatePin: receiptPin(pinnedCandidate, candidate.receiptSha256) }),
     }
-    if (pin.baselinePin?.status === 'mismatch') {
-      return { ok: false, error: 'The baseline receipt SHA-256 differs from the pinned value', baseline, candidate, evidence, ...pin }
+    if (!baseline.ok || !candidate.ok) {
+      return { ok: false, error: 'Both deliveries must pass receipt verification', ...verification }
+    }
+    if (verification.baselinePin?.status === 'mismatch') {
+      return { ok: false, error: 'The baseline receipt SHA-256 differs from the pinned value', ...verification }
+    }
+    if (verification.candidatePin?.status === 'mismatch') {
+      return { ok: false, error: 'The candidate receipt SHA-256 differs from the pinned value', ...verification }
     }
     if (baseline.workflow !== candidate.workflow) {
-      return { ok: false, error: 'Compare outputs from the same workflow', baseline, candidate, evidence, ...pin }
+      return { ok: false, error: 'Compare outputs from the same workflow', ...verification }
     }
     const [oldOutput, newOutput] = outcomes.map(outcome => outcome.value)
     const inputs = digestChanges(oldOutput.inputs, newOutput.inputs)
@@ -377,7 +386,7 @@ async function compareDeliveries(args) {
     else if (numericIssues.length) error = 'At least one numeric check was unavailable or exceeded its limit'
     else if (expectDataOnly && scope === 'review-required') error = 'The comparison found changes that require review'
     const ok = error === undefined
-    return { ok, scope, workflow: baseline.workflow, baseline, candidate, evidence, inputs, files, ...pin,
+    return { ok, scope, workflow: baseline.workflow, ...verification, inputs, files,
       ...(retentionWindow ? { retentionWindow } : {}),
       ...(keyedTables ? { keyedTables } : {}), ...(rowPolicy ? { rowPolicy } : {}),
       ...(keyPolicy ? { keyPolicy } : {}), ...(numericIssues.length ? { numericIssues } : {}), ...(ok ? {} : { error }) }
@@ -418,6 +427,8 @@ export const compareOutputTool = {
       candidateDir: { type: 'string', description: 'New delivery directory containing build-receipt.json.' },
       baselineReceiptSha256: { type: 'string', pattern: '^[a-fA-F0-9]{64}$',
         description: 'Expected SHA-256 of the previously accepted build receipt.' },
+      candidateReceiptSha256: { type: 'string', pattern: '^[a-fA-F0-9]{64}$',
+        description: 'Expected SHA-256 of the previously reviewed candidate receipt.' },
       expectDataOnly: { type: 'boolean', description: 'Fail if the comparison finds changes that require review.' },
       includeReviewMarkdown: { type: 'boolean', description: 'Include a portable, human-readable review as reviewMarkdown.' },
       includeRowLocations: { type: 'boolean', description: 'Include bounded TMDL file line samples in keyed results. Requires rowKeys. Markdown stays a summary.' },

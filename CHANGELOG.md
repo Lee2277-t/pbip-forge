@@ -21,6 +21,7 @@
 - Numeric policy can limit cleared observations on retained business keys. Review lists cleared and filled counts and rejects misspelled nested policy options.
 - Numeric policy can cap the absolute value change per retained key, with exact decimal comparison and a portable summary of above-limit rows.
 - Opt-in local comparison returns bounded TMDL line references for keyed problems, including pairs across reordered versions.
+- Review-only refresh stages and checks a candidate before delivery. Delivery can require the exact receipt from the accepted review.
 
 ## 1.0.2 — 2026-11-18
 

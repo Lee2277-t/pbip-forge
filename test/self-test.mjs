@@ -821,6 +821,72 @@ try {
     assert.deepEqual(await treeBytes(file('last')), original)
   })
 
+  await check('refresh reviews without delivery and requires the approved candidate receipt on delivery', async () => {
+    const directory = path.join(workDir, 'review and approve')
+    await fs.mkdir(directory)
+    const file = name => path.join(directory, name)
+    await fs.mkdir(file('tmp'))
+    const env = { ...process.env, TEMP: file('tmp'), TMP: file('tmp'), TMPDIR: file('tmp') }
+    const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory, env })).stdout)
+    const source = { id: 'approval', templateId: 'sales-executive', variants: [{ id: 'month', csv: 'sales.csv' }] }
+    await fs.writeFile(file('batch.json'), JSON.stringify(source))
+    const setRevenue = revenue => fs.writeFile(file('sales.csv'), 'Date,Region,Channel,Revenue,Target,Orders\n'
+      + `2026-01-01,North,Direct,${revenue},100,1\n`)
+    await setRevenue(100)
+    await run('batch', 'batch.json', '--output', 'baseline', '--no-validate')
+    const baseline = await run('verify-output', 'baseline')
+    const job = { manifestPath: 'batch.json', baselineDir: 'baseline', baselineReceiptSha256: baseline.receiptSha256,
+      policy: { rowKeys: [{ table: 'Sales', columns: ['Date', 'Region', 'Channel'],
+        numericTotals: [{ column: 'Revenue', maxAbsoluteRowDelta: '5' }] }] } }
+    const refresh = async inputs => {
+      await fs.writeFile(file('job.json'), JSON.stringify({ ...job, ...inputs }))
+      return run('refresh', 'job.json')
+    }
+    await setRevenue(101)
+    const preview = await refresh({ reviewOnly: true })
+    assert.equal(preview.ok, true, preview.error)
+    assert.equal(preview.reviewOnly, true)
+    for (const key of ['outputDir', 'variants', 'receipt']) assert.equal(preview[key], undefined)
+    assert.equal(preview.review.candidate.receipt, undefined)
+    assert.match(preview.review.evidence.candidateReceiptSha256, /^[a-f0-9]{64}$/)
+    assert.ok((await fs.readdir(file('tmp'))).every(name => !name.startsWith('.pbip-refresh-')))
+    const approvedHash = preview.review.evidence.candidateReceiptSha256
+
+    await setRevenue(102)
+    const newerPreview = await refresh({ reviewOnly: true, outputDir: 'future/delivery' })
+    assert.equal(newerPreview.ok, true, newerPreview.error)
+    assert.notEqual(newerPreview.review.evidence.candidateReceiptSha256, approvedHash)
+    await assert.rejects(fs.access(file('future')), { code: 'ENOENT' })
+    await assert.rejects(refresh({ candidateReceiptSha256: approvedHash, outputDir: 'destination' }), error => {
+      const blocked = JSON.parse(error.stdout)
+      assert.equal(error.code, 1)
+      assert.equal(blocked.phase, 'review')
+      assert.equal(blocked.review.candidate.ok, true)
+      assert.deepEqual(blocked.review.candidatePin, { status: 'mismatch', expectedSha256: approvedHash,
+        observedSha256: newerPreview.review.evidence.candidateReceiptSha256 })
+      assert.match(blocked.review.reviewMarkdown, /Blocked by candidate receipt pin/)
+      return true
+    })
+    await assert.rejects(fs.access(file('destination')), { code: 'ENOENT' })
+    await setRevenue(101)
+    const delivered = await refresh({ candidateReceiptSha256: approvedHash.toUpperCase(), outputDir: 'destination' })
+    assert.equal(delivered.ok, true, delivered.error)
+    assert.equal(delivered.review.candidatePin.status, 'matched')
+    assert.equal((await run('verify-output', 'destination')).receiptSha256, approvedHash)
+    await assert.rejects(run('compare-output', 'baseline', 'destination', '--candidate-receipt-sha256', newerPreview.review.evidence.candidateReceiptSha256), error => {
+      assert.equal(error.code, 1)
+      assert.equal(JSON.parse(error.stdout).candidatePin.status, 'mismatch')
+      return true
+    })
+    await assert.rejects(refresh({ reviewOnly: true, candidateReceiptSha256: 'invalid' }), error => {
+      assert.equal(JSON.parse(error.stdout).phase, 'setup')
+      assert.match(error.stdout, /candidateReceiptSha256 must be a 64-character/)
+      return true
+    })
+    assert.ok((await fs.readdir(file('tmp'))).every(name => !name.startsWith('.pbip-refresh-')))
+    assert.equal((await run('verify-output', 'baseline')).receiptSha256, baseline.receiptSha256)
+  })
+
   await check('event refresh advances a pinned retention report and applies policy before delivery', async () => {
     const directory = path.join(workDir, 'scheduled retention')
     await fs.mkdir(directory)
