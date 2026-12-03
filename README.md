@@ -81,6 +81,8 @@ node bin/pbip-forge.mjs compare-output reports-previous reports-current --expect
 
 同一份配置也可为关键数值列设置 `numericTotals`，同时核对总计变化、每个业务键的变动上限，以及已有观测是否被清空。复核结果汇总影响行数。 [数值总计与门槛](docs/WORKFLOW-VERIFICATION.md#数值总计与变化门槛)
 
+本地排错时可加 `--row-locations` 查看两版 TMDL 的具体行号，定位超限数值、消失的业务键和重复键。 [行定位示例](docs/WORKFLOW-VERIFICATION.md#按-tmdl-文件行定位)
+
 [验收场景与 GitHub 同类对照](docs/WORKFLOW-VERIFICATION.md)
 
 生成内容同时包含：

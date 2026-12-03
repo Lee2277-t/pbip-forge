@@ -145,11 +145,11 @@ async function keyedTableFiles(output, keys) {
   return entries
 }
 
-async function compareKeyedTables(baseline, candidate, keys) {
+async function compareKeyedTables(baseline, candidate, keys, includeRowLocations) {
   const [oldTables, newTables] = await Promise.all([keyedTableFiles(baseline, keys), keyedTableFiles(candidate, keys)])
   const results = []
   const matched = new Set()
-  const readTable = async (entry) => entry ? inlineTable(await verifiedText(entry.dir, entry.file, entry.hash)) : null
+  const readTable = async (entry) => entry ? inlineTable(await verifiedText(entry.dir, entry.file, entry.hash), includeRowLocations) : null
   for (const id of [...new Set([...oldTables.keys(), ...newTables.keys()])].sort()) {
     const before = oldTables.get(id)
     const after = newTables.get(id)
@@ -292,13 +292,16 @@ function compareRetentionWindows(baseline, candidate) {
 
 async function compareDeliveries(args) {
   try {
-    const { baselineDir, candidateDir, expectDataOnly = false, maxRemovedRowPercent, rowKeys, maxRemovedKeyPercent } = args ?? {}
+    const { baselineDir, candidateDir, expectDataOnly = false, maxRemovedRowPercent, rowKeys, maxRemovedKeyPercent,
+      includeRowLocations = false } = args ?? {}
     const pinned = normalizeBaselineReceiptSha256(args.baselineReceiptSha256)
     if (typeof expectDataOnly !== 'boolean') throw new ForgeError('expectDataOnly must be a boolean')
+    if (typeof includeRowLocations !== 'boolean') throw new ForgeError('includeRowLocations must be a boolean')
     requirePercent('maxRemovedRowPercent', maxRemovedRowPercent)
     requirePercent('maxRemovedKeyPercent', maxRemovedKeyPercent)
     const keys = normalizeRowKeys(rowKeys)
     if (maxRemovedKeyPercent !== undefined && !keys.size) throw new ForgeError('maxRemovedKeyPercent requires rowKeys')
+    if (includeRowLocations && !keys.size) throw new ForgeError('includeRowLocations requires rowKeys')
     const outcomes = await Promise.allSettled([inspectOutput(baselineDir), inspectOutput(candidateDir)])
     const [baseline, candidate] = outcomes.map(outcome => outcome.status === 'fulfilled'
       ? outcome.value.result : { ok: false, error: outcome.reason.message })
@@ -339,7 +342,7 @@ async function compareDeliveries(args) {
       if (!windowAdvanced && inputs.length + files.length === 0) scope = 'identical'
       else if (dataOnly) scope = 'data-only'
     }
-    const keyedTables = keys.size ? await compareKeyedTables(oldOutput, newOutput, keys) : undefined
+    const keyedTables = keys.size ? await compareKeyedTables(oldOutput, newOutput, keys, includeRowLocations) : undefined
     const keyPolicy = maxRemovedKeyPercent === undefined ? undefined : { maxRemovedKeyPercent, violations: [] }
     if (keyPolicy) {
       for (const entry of keyedTables) {
@@ -417,6 +420,7 @@ export const compareOutputTool = {
         description: 'Expected SHA-256 of the previously accepted build receipt.' },
       expectDataOnly: { type: 'boolean', description: 'Fail if the comparison finds changes that require review.' },
       includeReviewMarkdown: { type: 'boolean', description: 'Include a portable, human-readable review as reviewMarkdown.' },
+      includeRowLocations: { type: 'boolean', description: 'Include bounded TMDL file line samples in keyed results. Requires rowKeys. Markdown stays a summary.' },
       maxRemovedRowPercent: { type: 'number', minimum: 0, maximum: 100,
         description: 'Maximum percentage of baseline rows that may disappear from each changed existing table. Modified row values count as one removal and one addition. Fails if rows cannot be compared.' },
       rowKeys: { type: 'array', minItems: 1, description: 'Business key columns for named embedded tables. Names are exact.',

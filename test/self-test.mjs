@@ -1413,6 +1413,75 @@ try {
     assert.equal((await run('verify-output', 'baseline')).receiptSha256, baseline.receiptSha256)
   })
 
+  await check('local keyed review identifies exact TMDL lines after reordering and bounds the evidence', async () => {
+    const directory = path.join(workDir, 'row locations')
+    await fs.mkdir(directory)
+    const file = name => path.join(directory, name)
+    const table = { name: 'Ledger', columns: [{ name: 'RecordKey', type: 'string' }, { name: 'Amount', type: 'double' }], rows: [['placeholder', 0]] }
+    await fs.writeFile(file('template.json'), JSON.stringify({ name: 'Ledger', model: { tables: [table] } }))
+    const manifest = { id: 'row-locations', template: 'template.json', table: 'Ledger', variants: [{ id: 'main', csv: 'source.csv' }] }
+    await fs.writeFile(file('manifest.json'), JSON.stringify(manifest))
+    await fs.writeFile(file('keys.json'), JSON.stringify([{ table: 'Ledger', columns: ['RecordKey'],
+      numericTotals: [{ column: 'Amount', maxAbsoluteRowDelta: 0, maxClearedValues: 0 }] }]))
+    const run = (...args) => exec(process.execPath, [cli, ...args], { cwd: directory })
+    const records = Array.from({ length: 25 }, (_, index) => `PRIVATE-${index}`)
+    const build = async (name, rows) => {
+      await fs.writeFile(file('source.csv'), 'RecordKey,Amount\n' + rows.join('\n') + '\n')
+      await run('batch', 'manifest.json', '--output', name, '--no-validate', '--json')
+    }
+    await build('baseline', [...records.map(key => `${key},10`), 'PRIVATE-clear,8', 'PRIVATE-remove,7'])
+    await build('candidate', ['PRIVATE-clear,', ...records.slice().reverse().map(key => `${key},11`)])
+    const compare = (candidate, ...flags) => run('compare-output', 'baseline', candidate, '--row-keys', 'keys.json', ...flags)
+    const rejected = async (candidate, ...flags) => {
+      try { await compare(candidate, '--json', ...flags) } catch (error) {
+        assert.equal(error.code, 1)
+        assert.doesNotMatch(error.stdout, /PRIVATE-/)
+        return JSON.parse(error.stdout)
+      }
+      assert.fail('Expected keyed comparison to be blocked')
+    }
+    const report = await rejected('candidate')
+    assert.equal(report.keyedTables[0].locations, undefined)
+    assert.equal(report.keyedTables[0].numericTotals[0].locations, undefined)
+
+    const detailed = await rejected('candidate', '--row-locations')
+    const [entry] = detailed.keyedTables
+    const [total] = entry.numericTotals
+    const readLines = async (name, relative) => (await fs.readFile(path.join(directory, name, relative), 'utf8')).split('\n')
+    const before = await readLines('baseline', entry.baselinePath)
+    const after = await readLines('candidate', entry.candidatePath)
+    const lineOf = (lines, key) => lines.findIndex(line => line.trim().startsWith('{') && line.includes(`"${key}"`)) + 1
+    assert.equal(total.rowDelta.exceededRows, 25)
+    assert.deepEqual(total.locations.aboveLimit, records.slice(0, 20).map(key => ({ baselineLine: lineOf(before, key), candidateLine: lineOf(after, key) })))
+    assert.ok(total.locations.aboveLimit.every(({ baselineLine, candidateLine }) => baselineLine > 0 && candidateLine > 0))
+    assert.deepEqual(total.locations.cleared, [{ baselineLine: lineOf(before, 'PRIVATE-clear'), candidateLine: lineOf(after, 'PRIVATE-clear') }])
+    assert.deepEqual(entry.locations.removedBaselineLines, [lineOf(before, 'PRIVATE-remove')])
+
+    await build('duplicates', ['PRIVATE-duplicate,1', 'PRIVATE-other,2', 'PRIVATE-duplicate,3'])
+    const duplicate = (await rejected('duplicates', '--row-locations')).keyedTables[0]
+    assert.equal(duplicate.reason, 'duplicate-key')
+    assert.equal(duplicate.side, 'candidate')
+    const duplicateLines = (await readLines('duplicates', duplicate.candidatePath))
+      .flatMap((line, index) => line.includes('"PRIVATE-duplicate"') ? [index + 1] : [])
+    assert.deepEqual(duplicate.locations, { line: duplicateLines[1], firstLine: duplicateLines[0] })
+    await build('empty-key', ['PRIVATE-valid,1', ',2'])
+    const empty = (await rejected('empty-key', '--row-locations')).keyedTables[0]
+    assert.equal(empty.reason, 'empty-key')
+    const emptyLines = await readLines('empty-key', empty.candidatePath)
+    assert.equal(emptyLines[empty.locations.line - 1].trim(), '{null, 2}')
+
+    await assert.rejects(compare('candidate', '--row-locations'), error => {
+      assert.match(error.stdout, /aboveLimit TMDL lines/)
+      assert.doesNotMatch(error.stdout, /PRIVATE-/)
+      return true
+    })
+    await assert.rejects(compare('candidate', '--markdown'), error => {
+      assert.match(error.stdout, /Per-key numeric changes/)
+      assert.doesNotMatch(error.stdout, /aboveLimit TMDL lines|baselineLine|PRIVATE-/)
+      return true
+    })
+  })
+
   await check('static DAX traces cross-table paths without counting comments, strings or ambiguous columns', async () => {
     const source = readMeasureTable([
       "table 'QA''s Measures'",

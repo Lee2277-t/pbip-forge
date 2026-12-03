@@ -1,4 +1,5 @@
 import { ForgeError, isObject } from './util.mjs'
+import { MAX_ROW_LOCATION_SAMPLES } from './row-diff.mjs'
 
 const numericFields = new Set(['column', 'maxAbsoluteDelta', 'maxClearedValues', 'maxAbsoluteRowDelta'])
 
@@ -81,7 +82,7 @@ function summarize(rows, position) {
     summary: { sum: observed ? display(total) : null, observed, blank: rows.size - observed } }
 }
 
-export function compareNumericTotals(checks, schema, baseline, candidate) {
+export function compareNumericTotals(checks, schema, baseline, candidate, rowLines) {
   return checks.map(({ column, limit, rowLimit, maxClearedValues }) => {
     const position = schema.findIndex(field => field.name === column)
     const controls = { ...(limit ? { maxAbsoluteDelta: display(limit) } : {}),
@@ -99,6 +100,13 @@ export function compareNumericTotals(checks, schema, baseline, candidate) {
     let comparedRows = rowLimit && baseline === candidate ? before.summary.observed : 0
     let exceededRows = 0
     let largest = { coefficient: 0n, scale: 0 }
+    const cleared = []
+    const aboveLimit = []
+    const collect = (samples, key) => {
+      if (rowLines && samples.length < MAX_ROW_LOCATION_SAMPLES) {
+        samples.push({ baselineLine: rowLines.baseline.get(key), candidateLine: rowLines.candidate.get(key) })
+      }
+    }
     if (baseline !== candidate) {
       for (const [key, oldRow] of baseline) {
         const newRow = candidate.get(key)
@@ -108,13 +116,19 @@ export function compareNumericTotals(checks, schema, baseline, candidate) {
         const oldBlank = oldValue === 'null'
         const newBlank = newValue === 'null'
         if (oldBlank && !newBlank) filledValues++
-        if (!oldBlank && newBlank) clearedValues++
+        if (!oldBlank && newBlank) {
+          clearedValues++
+          collect(cleared, key)
+        }
         if (!rowLimit || oldBlank || newBlank) continue
         comparedRows++
         if (oldValue === newValue) continue
         const difference = absolute(combine(decimal(newValue, true), decimal(oldValue, true), -1n))
         if (combine(difference, largest, -1n).coefficient > 0n) largest = difference
-        if (combine(difference, rowLimit, -1n).coefficient > 0n) exceededRows++
+        if (combine(difference, rowLimit, -1n).coefficient > 0n) {
+          exceededRows++
+          collect(aboveLimit, key)
+        }
       }
     }
     const issues = []
@@ -127,6 +141,8 @@ export function compareNumericTotals(checks, schema, baseline, candidate) {
     else if (exceededRows) issues.push('numeric-row-delta-limit')
     const rowDelta = rowLimit ? { comparedRows, exceededRows, largestAbsoluteDelta: comparedRows ? display(largest) : null } : undefined
     return { column, status: 'compared', baseline: before.summary, candidate: after.summary, delta: delta ? display(delta) : null,
-      clearedValues, filledValues, ...controls, ...(rowDelta ? { rowDelta } : {}), ...(issues.length ? { issue: issues[0], issues } : {}) }
+      clearedValues, filledValues, ...controls, ...(rowDelta ? { rowDelta } : {}),
+      ...(cleared.length || aboveLimit.length ? { locations: { cleared, aboveLimit } } : {}),
+      ...(issues.length ? { issue: issues[0], issues } : {}) }
   })
 }

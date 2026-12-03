@@ -1,4 +1,5 @@
 import { compareNumericTotals, normalizeNumericTotals } from './numeric-totals.mjs'
+import { MAX_ROW_LOCATION_SAMPLES } from './row-diff.mjs'
 import { ForgeError, isObject } from './util.mjs'
 
 const scalar = /^(?:null|true|false|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|"(?:[^"]|"")*"|#date\(\d+, \d+, \d+\)|#datetime\(\d+, \d+, \d+, \d+, \d+, \d+\))$/
@@ -65,19 +66,24 @@ function schemaFields(schema) {
   return decoded.every(Boolean) && new Set(decoded.map(({ name }) => name)).size === decoded.length ? decoded : undefined
 }
 
-function indexRows(rows, positions, width) {
+function indexRows(rows, positions, width, firstRowLine) {
   const records = new Map()
-  for (const row of rows) {
+  const rowLines = firstRowLine === undefined ? undefined : new Map()
+  const invalid = (reason, offset, original) => ({ reason, ...(rowLines ? { locations: {
+    line: firstRowLine + offset, ...(original !== undefined ? { firstLine: original } : {}),
+  } } : {}) })
+  for (const [offset, row] of rows.entries()) {
     const first = row.indexOf('{')
     const cells = first < 0 || !row.endsWith('}') ? undefined : components(row.slice(first + 1, -1))
-    if (cells?.length !== width || cells.some(cell => !scalar.test(cell))) return { reason: 'unsupported-row' }
+    if (cells?.length !== width || cells.some(cell => !scalar.test(cell))) return invalid('unsupported-row', offset)
     const values = positions.map(position => cells[position])
-    if (values.some(value => value === 'null' || value === '""')) return { reason: 'empty-key' }
+    if (values.some(value => value === 'null' || value === '""')) return invalid('empty-key', offset)
     const key = JSON.stringify(values)
-    if (records.has(key)) return { reason: 'duplicate-key' }
+    if (records.has(key)) return invalid('duplicate-key', offset, rowLines?.get(key))
     records.set(key, cells)
+    rowLines?.set(key, firstRowLine + offset)
   }
-  return { records }
+  return { records, rowLines }
 }
 
 export function compareKeyedRows(baseline, candidate, { columns, totals }) {
@@ -91,17 +97,21 @@ export function compareKeyedRows(baseline, candidate, { columns, totals }) {
   if (positions.includes(-1)) {
     return { status: 'unavailable', reason: 'missing-key-column', columnsMissing: columns.filter((_, i) => positions[i] === -1) }
   }
-  const oldIndex = indexRows(baseline?.rows ?? [], positions, names.length)
-  if (!oldIndex.records) return { status: 'unavailable', side: 'baseline', reason: oldIndex.reason }
-  const newIndex = candidate === baseline ? oldIndex : indexRows(candidate?.rows ?? [], positions, names.length)
-  if (!newIndex.records) return { status: 'unavailable', side: 'candidate', reason: newIndex.reason }
+  const oldIndex = indexRows(baseline?.rows ?? [], positions, names.length, baseline?.firstRowLine)
+  if (!oldIndex.records) return { status: 'unavailable', side: 'baseline', ...oldIndex }
+  const newIndex = candidate === baseline ? oldIndex : indexRows(candidate?.rows ?? [], positions, names.length, candidate?.firstRowLine)
+  if (!newIndex.records) return { status: 'unavailable', side: 'candidate', ...newIndex }
 
   const changes = Array(names.length).fill(0)
   let unchanged = 0
   let updated = 0
+  const removedBaselineLines = []
   for (const [key, before] of oldIndex.records) {
     const after = newIndex.records.get(key)
-    if (!after) continue
+    if (!after) {
+      if (oldIndex.rowLines && removedBaselineLines.length < MAX_ROW_LOCATION_SAMPLES) removedBaselineLines.push(oldIndex.rowLines.get(key))
+      continue
+    }
     let changed = false
     for (let i = 0; i < names.length; i++) {
       if (before[i] === after[i]) continue
@@ -114,8 +124,10 @@ export function compareKeyedRows(baseline, candidate, { columns, totals }) {
   const beforeRows = oldIndex.records.size
   const afterRows = newIndex.records.size
   const removed = beforeRows - unchanged - updated
+  const rowLines = oldIndex.rowLines && newIndex.rowLines ? { baseline: oldIndex.rowLines, candidate: newIndex.rowLines } : undefined
   return { status: 'compared', beforeRows, afterRows, unchanged, updated,
     added: afterRows - unchanged - updated, removed, removedPercent: beforeRows ? removed * 100 / beforeRows : 0,
     changedColumns: names.flatMap((column, i) => changes[i] ? [{ column, rows: changes[i] }] : []),
-    ...(totals.length ? { numericTotals: compareNumericTotals(totals, schema, oldIndex.records, newIndex.records) } : {}) }
+    ...(removedBaselineLines.length ? { locations: { removedBaselineLines } } : {}),
+    ...(totals.length ? { numericTotals: compareNumericTotals(totals, schema, oldIndex.records, newIndex.records, rowLines) } : {}) }
 }

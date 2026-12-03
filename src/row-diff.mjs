@@ -1,4 +1,6 @@
-export function inlineTable(text) {
+export const MAX_ROW_LOCATION_SAMPLES = 20
+
+export function inlineTable(text, includeRowLocations = false) {
   // Match the single, typed #table partition emitted by Forge. Row literals stay on one line.
   const partition = /^(\tpartition [^\r\n]+ = m\n\t\tmode: import\n\t\tsource =\n\t{4}let\n\t{4}    Source = #table\(\n\t{4}        (type table \[[^\r\n]*\]),\n\t{4}        \{\n)((?:\t{4} {16}\{[^\r\n]*\},?\n)+|\n?)(\t{4}        \}\n\t{4}    \)\n\t{4}in\n\t{4}    Source$)/m
   if (text.match(/^\tpartition /gm)?.length !== 1) return undefined
@@ -7,7 +9,8 @@ export function inlineTable(text) {
   const [, head, schema, body, tail] = match
   const rows = body.length > 1 ? body.slice(0, -1).split('\n').map(row => row.replace(/,$/, '')) : []
   const definition = text.slice(0, match.index) + head + tail + text.slice(match.index + match[0].length)
-  return { definition, schema, rows }
+  const firstRowLine = includeRowLocations ? text.slice(0, match.index + head.length).split('\n').length : undefined
+  return { definition, schema, rows, ...(firstRowLine !== undefined ? { firstRowLine } : {}) }
 }
 
 export function compareInlineRows(baseline, candidate, code) {

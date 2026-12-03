@@ -40,7 +40,7 @@ Usage:
   pbip-forge refresh <job.json> [--json | --markdown]
   pbip-forge compare-output <baseline-dir> <candidate-dir> [--expect-data-only] [--json | --markdown]
               [--baseline-receipt-sha256 <hex>]
-              [--max-removed-row-percent <number>] [--row-keys <json-file>] [--max-removed-key-percent <number>]
+              [--max-removed-row-percent <number>] [--row-keys <json-file>] [--max-removed-key-percent <number>] [--row-locations]
   pbip-forge open <project.pbip>
   pbip-forge config <client>
   pbip-forge install [--target <dir>]
@@ -70,7 +70,7 @@ function parseArgs(argv) {
     }
     const key = token.replace(/^-+/, '')
     if (key === 'overwrite' || key === 'open' || key === 'headless' || key === 'json' || key === 'help' || key === 'version'
-      || key === 'dry-run' || key === 'require-tmdl' || key === 'sample' || key === 'expect-data-only' || key === 'markdown') {
+      || key === 'dry-run' || key === 'require-tmdl' || key === 'sample' || key === 'expect-data-only' || key === 'markdown' || key === 'row-locations') {
       args.flags[key] = true
       continue
     }
@@ -218,7 +218,7 @@ async function main() {
   if (args.flags['require-tmdl'] && args.flags.validate === false) throw new ForgeError('--require-tmdl cannot be combined with --no-validate')
   if (args.flags['expect-data-only'] && command !== 'compare-output') throw new ForgeError('--expect-data-only is supported by compare-output')
   if (args.flags['column-map'] !== undefined && command !== 'retention') throw new ForgeError('--column-map is supported by retention')
-  for (const flag of ['max-removed-row-percent', 'row-keys', 'max-removed-key-percent', 'baseline-receipt-sha256']) {
+  for (const flag of ['max-removed-row-percent', 'row-keys', 'max-removed-key-percent', 'baseline-receipt-sha256', 'row-locations']) {
     if (args.flags[flag] !== undefined && command !== 'compare-output') throw new ForgeError(`--${flag} is supported by compare-output`)
   }
   if (args.flags.markdown && !['compare-output', 'refresh'].includes(command)) throw new ForgeError('--markdown is supported by compare-output and refresh')
@@ -385,8 +385,9 @@ async function main() {
   }
   if (command === 'compare-output') {
     if (args.flags.markdown && args.flags.json) throw new ForgeError('Choose either --json or --markdown')
+    if (args.flags.markdown && args.flags['row-locations']) throw new ForgeError('--row-locations is available in text or JSON output')
     if (args._.length !== 3) throw new ForgeError('compare-output requires exactly two delivery directories')
-    const supported = new Set(['json', 'markdown', 'expect-data-only', 'row-keys', 'max-removed-row-percent', 'max-removed-key-percent', 'baseline-receipt-sha256'])
+    const supported = new Set(['json', 'markdown', 'expect-data-only', 'row-keys', 'max-removed-row-percent', 'max-removed-key-percent', 'baseline-receipt-sha256', 'row-locations'])
     const unexpected = Object.keys(args.flags).find(flag => !supported.has(flag))
     if (unexpected) throw new ForgeError(`Unsupported compare-output option: ${unexpected === 'validate' ? '--no-validate' : `--${unexpected}`}`)
     let rowKeys
@@ -408,6 +409,7 @@ async function main() {
       maxRemovedRowPercent: percent(args.flags['max-removed-row-percent']),
       maxRemovedKeyPercent: percent(args.flags['max-removed-key-percent']),
       includeReviewMarkdown: args.flags.markdown,
+      includeRowLocations: args.flags['row-locations'],
     })
     if (args.flags.markdown) process.stdout.write(result.reviewMarkdown)
     else if (args.flags.json) console.log(JSON.stringify(result, null, 2))
@@ -440,6 +442,11 @@ async function main() {
           const location = entry.candidatePath ?? entry.baselinePath ?? entry.table
           if (entry.status === 'unavailable') console.error(`Business key unavailable: ${location} (${entry.reason})`)
           else console.log(`Business key ${location}: ${entry.unchanged} unchanged, ${entry.updated} updated, ${entry.added} added, ${entry.removed} removed`)
+          if (entry.locations?.line) {
+            const first = entry.locations.firstLine ? `, first occurrence on line ${entry.locations.firstLine}` : ''
+            console.error(`  ${entry.side} TMDL line ${entry.locations.line}${first}`)
+          }
+          if (entry.locations?.removedBaselineLines) console.log(`  Removed keys at baseline lines ${entry.locations.removedBaselineLines.join(', ')}`)
           for (const total of entry.numericTotals ?? []) {
             if (total.status === 'unavailable') continue
             const { baseline, candidate, delta } = total
@@ -447,6 +454,9 @@ async function main() {
             if (total.rowDelta) {
               const { comparedRows, exceededRows, largestAbsoluteDelta } = total.rowDelta
               console.log(`    ${comparedRows} paired values, ${exceededRows} over ${total.maxAbsoluteRowDelta}, largest absolute change ${largestAbsoluteDelta ?? 'unavailable'}`)
+            }
+            for (const [kind, points] of Object.entries(total.locations ?? {})) {
+              if (points.length) console.log(`    ${kind} TMDL lines (baseline → candidate) ${points.map(point => `${point.baselineLine} → ${point.candidateLine}`).join(', ')}`)
             }
           }
         }

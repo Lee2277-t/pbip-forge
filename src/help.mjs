@@ -228,6 +228,7 @@ node bin/pbip-forge.mjs refresh refresh.json --json
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --expect-data-only --json
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --expect-data-only --markdown
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --max-removed-row-percent 5 --json
+node bin/pbip-forge.mjs compare-output old-delivery new-delivery --row-keys keys.json --row-locations --json
 node bin/pbip-forge.mjs build --template sales-executive --sample --output sales-demo
 node bin/pbip-forge.mjs batch examples/regional-sales-batch.json --output regional-sales --json
 node bin/pbip-forge.mjs validate C:\\\\work\\\\sales\\\\Sales.pbip

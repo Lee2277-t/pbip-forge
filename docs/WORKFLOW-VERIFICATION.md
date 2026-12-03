@@ -153,6 +153,18 @@ CLI 读取 JSON 文件，Codex 或 DSH 将同一数组传给 `rowKeys`。`keyedT
 
 `--max-removed-key-percent` 或 `maxRemovedKeyPercent` 对配置的每张表限制消失的旧键比例。同键更新可通过 `0` 门槛。原有 `--max-removed-row-percent` 仍按整行计算，两条门槛可以组合使用，各自报告违规项。
 
+#### 按 TMDL 文件行定位
+
+手头同时有两份输出目录时，追加 `--row-locations` 可在本地定位问题。Codex 和 DSH 可给 `powerbi_compare_output` 传入 `includeRowLocations: true`，并沿用同一份 `rowKeys` 配置。
+
+```powershell
+node bin/pbip-forge.mjs compare-output previous-build new-build --row-keys keys.json --row-locations --json
+```
+
+行号从 1 开始，对应 `baselinePath` 和 `candidatePath` 指向的 TMDL 文件。即使输入重新排序，配对的两行也属于同一个业务键。超出逐记录上限和丢失观测值的行对分别见 `numericTotals[].locations.aboveLimit` 和 `cleared`。消失业务键的位置见 `locations.removedBaselineLines`。空键提供出错行，重复键还提供首次出现的位置。
+
+每种样本最多返回 20 条，统计总数仍覆盖全部记录。CLI 的文本和 JSON 路径提供行定位。Markdown 复核保留汇总，原始键值和数值保存在本地工程中。
+
 ### 数值总计与变化门槛
 
 在同一份 `rowKeys` 配置里，可给内嵌数值列添加 `numericTotals`。下面允许缺陷数总计变化最多 2，并要求原本有记录的停机时长继续保留观测值。
