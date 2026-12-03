@@ -226,6 +226,7 @@ node bin/pbip-forge.mjs retention examples/retention-events.csv --cohort-from 20
 node bin/pbip-forge.mjs verify-output retention-demo --json
 node bin/pbip-forge.mjs refresh refresh.json --json
 node bin/pbip-forge.mjs verify-review review.json old-delivery new-delivery --json
+node bin/pbip-forge.mjs verify-review-chain chain.json --json
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --expect-data-only --json
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --expect-data-only --markdown
 node bin/pbip-forge.mjs compare-output old-delivery new-delivery --max-removed-row-percent 5 --json
@@ -247,5 +248,5 @@ See docs/SPEC.md for the manifest, output directory, and identifier rules.
 Run the stdio server:
 node mcp/server.mjs
 
-Tools: powerbi_templates (read-only), powerbi_batch (multi-CSV preflight and generation), powerbi_verify_output (receipt check), powerbi_compare_output (compare two verified deliveries), powerbi_refresh (checked batch updates), powerbi_verify_review (replay a saved review), powerbi_retention (event CSV to weekly cohort PBIP), powerbi_create (headless), powerbi_help, powerbi_validate (headless), powerbi_open (explicit UI).
+Tools: powerbi_templates (read-only), powerbi_batch (multi-CSV preflight and generation), powerbi_verify_output (receipt check), powerbi_compare_output (compare two verified deliveries), powerbi_refresh (checked batch updates), powerbi_verify_review (replay a saved review), powerbi_verify_review_chain (check and replay an ordered delivery history), powerbi_retention (event CSV to weekly cohort PBIP), powerbi_create (headless), powerbi_help, powerbi_validate (headless), powerbi_open (explicit UI).
 `

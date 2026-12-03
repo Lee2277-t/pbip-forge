@@ -110,6 +110,25 @@ node bin/pbip-forge.mjs verify-review review.json previous current --json
 
 `verify-review` 检查记录摘要、两份回执和交付文件，再按保存的规则重跑业务比较。用 `--expected-review-sha256` 传入通过独立渠道保存的已接受摘要，可以发现复核记录被整体替换。成功结果的 `reviewReplayed` 为 `true`。复验只读取文件，TMDL 严格校验开关作为原复核设置显示。如需重新执行引擎检查，可对收到的项目运行 `validate --require-tmdl`。Codex 或 DSH 可将 `reviewRecord`、两份目录和可选的 `expectedReviewSha256` 传给 `powerbi_verify_review`。
 
+#### 多期交付复验
+
+把交付目录和每次更新保存的复核记录按最早到最新排列。下面的 `chain.json` 中，两份记录分别覆盖一月到二月和二月到三月。相对路径以 `chain.json` 所在目录为准。每个记录文件可以保存完整的成功刷新结果，也可以只保存其中的 `reviewRecord`。
+
+```json
+{
+  "deliveries": ["reports/january", "reports/february", "reports/march"],
+  "reviewPaths": ["reviews/jan-feb.json", "reviews/feb-mar.json"]
+}
+```
+
+```powershell
+node bin/pbip-forge.mjs verify-review-chain chain.json --json
+```
+
+成功时，`links` 按顺序列出每期的复核范围和摘要，`chainSha256` 绑定整条复核记录的顺序与内容。验收人可把摘要单独保存。下次通过 `--expected-chain-sha256 <已验收摘要>` 核对同一段历史，可发现整段记录被替换或截短。记录与交付不匹配时，`failedLink` 从 1 开始标出失败期次。
+
+Codex 和 DSH 可调用只读工具 `powerbi_verify_review_chain`，传入目录数组 `deliveries`、已读取的对象数组 `reviewRecords` 和可选的可信摘要 `expectedChainSha256`。多期复验与单期复验使用同样的交付文件和业务规则检查。
+
 #### 从事件明细更新留存
 
 将 `manifestPath` 换成 `retention` 对象，并提供 `eventsPath`、`cohortFrom`、`observedBefore`，以及需要时的 `columnMap`。基准使用上一次 `retention` 原始输出目录。截止日保持为独占日期，按已完成采集的时间向前推进。

@@ -23,6 +23,7 @@ Or, from a DSH session with the `plugin_manager` tool, call `install_bundle` wit
 | `powerbi_compare_output` | Verify two deliveries and compare their input, model, and report changes |
 | `powerbi_refresh` | Build a batch or event-retention report and deliver it after the baseline and refresh policy checks pass |
 | `powerbi_verify_review` | Verify and replay a saved review against two delivered directories (read-only) |
+| `powerbi_verify_review_chain` | Check receipt continuity and replay each saved review in an ordered delivery history (read-only) |
 | `powerbi_help` | Full spec reference |
 | `powerbi_validate` | Validate an existing `.pbip` headlessly. Set `requireTmdl: true` to require a successful model parse. |
 | `powerbi_open` | Explicitly open in Power BI Desktop (this is the only visible-UI action) |

@@ -5,6 +5,7 @@ import { ForgeError, isObject } from './util.mjs'
 import { VERSION } from './version.mjs'
 
 const SCHEMA = 'pbip-forge.refresh-review.v1'
+const CHAIN_SCHEMA = 'pbip-forge.review-chain.v1'
 const { baselineDir, candidateDir, rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent, includeReviewMarkdown } = compareOutputTool.inputSchema.properties
 export const refreshPolicyProperties = { rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent }
 const sha256 = { type: 'string', pattern: '^[a-fA-F0-9]{64}$' }
@@ -14,6 +15,7 @@ const recordProperties = {
   requireTmdl: { type: 'boolean' },
   policy: { type: 'object', properties: refreshPolicyProperties, additionalProperties: false },
 }
+const recordSchema = { type: 'object', properties: recordProperties, required: Object.keys(recordProperties), additionalProperties: false }
 
 function orderedJson(value) {
   if (Array.isArray(value)) return value.map(orderedJson)
@@ -36,13 +38,57 @@ export const verifyReviewTool = {
     type: 'object',
     properties: {
       baselineDir, candidateDir, includeReviewMarkdown,
-      reviewRecord: { type: 'object', properties: recordProperties, required: Object.keys(recordProperties), additionalProperties: false },
+      reviewRecord: recordSchema,
       expectedReviewSha256: { ...sha256, description: 'Previously accepted review digest from a trusted source.' },
     },
     required: ['baselineDir', 'candidateDir', 'reviewRecord'],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: true },
+}
+
+export const verifyReviewChainTool = {
+  name: 'powerbi_verify_review_chain',
+  description: 'Replay consecutive refresh reviews against ordered delivery directories. Check receipt continuity and optionally match a trusted chain fingerprint. Read-only.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      deliveries: { type: 'array', minItems: 2, items: { type: 'string', minLength: 1 }, description: 'Delivery directories in chronological order.' },
+      reviewRecords: { type: 'array', minItems: 1, items: recordSchema, description: 'One saved reviewRecord per adjacent pair of directories.' },
+      expectedChainSha256: { ...sha256, description: 'Previously accepted chain digest from a trusted source.' },
+    },
+    required: ['deliveries', 'reviewRecords'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+}
+
+function normalizeRecord(input) {
+  if (!isObject(input) || input.schema !== SCHEMA) throw new ForgeError('Invalid or unsupported review record schema')
+  if (typeof input.version !== 'string' || !input.version.trim()) throw new ForgeError('Review record requires a tool version')
+  if (input.version !== VERSION) throw new ForgeError(`Review record requires PBIP Forge ${input.version}`)
+  if (Object.keys(input).some(key => !Object.hasOwn(recordProperties, key))) throw new ForgeError('Review record contains an unknown field')
+  if (typeof input.requireTmdl !== 'boolean' || !isObject(input.policy)) {
+    throw new ForgeError('Review record requires a strict TMDL setting and policy object')
+  }
+  if (Object.keys(input.policy).some(key => !Object.hasOwn(refreshPolicyProperties, key))) {
+    throw new ForgeError('Review record contains an unknown policy field')
+  }
+  const hashes = Object.fromEntries(['baselineReceiptSha256', 'candidateReceiptSha256', 'reviewSha256']
+    .map(name => [name, normalizeReceiptSha256(input[name], name)]))
+  if (Object.values(hashes).includes(undefined)) throw new ForgeError('Review record requires all three SHA-256 digests')
+  const record = createReviewRecord(hashes, input.requireTmdl, input.policy)
+  if (record.reviewSha256 !== hashes.reviewSha256) throw new ForgeError('Review record SHA-256 differs from its contents')
+  return record
+}
+
+async function replayReview(record, baselineDir, candidateDir) {
+  const result = await compareOutput({ ...record.policy, baselineDir, candidateDir,
+    baselineReceiptSha256: record.baselineReceiptSha256, candidateReceiptSha256: record.candidateReceiptSha256, expectDataOnly: true })
+  result.reviewReplayed = result.scope !== undefined
+  result.requireTmdl = record.requireTmdl
+  if (result.ok) result.evidence = { ...result.evidence, reviewSha256: record.reviewSha256 }
+  return result
 }
 
 export async function verifyReview(args) {
@@ -52,32 +98,62 @@ export async function verifyReview(args) {
     if (unknown !== undefined) throw new ForgeError(`Unknown review verification option: ${unknown}`)
     const { reviewRecord, includeReviewMarkdown = false } = args
     if (typeof includeReviewMarkdown !== 'boolean') throw new ForgeError('includeReviewMarkdown must be a boolean')
-    if (!isObject(reviewRecord) || reviewRecord.schema !== SCHEMA) throw new ForgeError('Invalid or unsupported review record schema')
-    if (typeof reviewRecord.version !== 'string' || !reviewRecord.version.trim()) throw new ForgeError('Review record requires a tool version')
-    if (reviewRecord.version !== VERSION) throw new ForgeError(`Review record requires PBIP Forge ${reviewRecord.version}`)
-    if (Object.keys(reviewRecord).some(key => !Object.hasOwn(recordProperties, key))) throw new ForgeError('Review record contains an unknown field')
-    if (typeof reviewRecord.requireTmdl !== 'boolean' || !isObject(reviewRecord.policy)) {
-      throw new ForgeError('Review record requires a strict TMDL setting and policy object')
-    }
-    if (Object.keys(reviewRecord.policy).some(key => !Object.hasOwn(refreshPolicyProperties, key))) {
-      throw new ForgeError('Review record contains an unknown policy field')
-    }
-    const hashes = Object.fromEntries(['baselineReceiptSha256', 'candidateReceiptSha256', 'reviewSha256']
-      .map(name => [name, normalizeReceiptSha256(reviewRecord[name], name)]))
-    if (Object.values(hashes).includes(undefined)) throw new ForgeError('Review record requires all three SHA-256 digests')
-    const record = createReviewRecord(hashes, reviewRecord.requireTmdl, reviewRecord.policy)
-    if (record.reviewSha256 !== hashes.reviewSha256) throw new ForgeError('Review record SHA-256 differs from its contents')
+    const record = normalizeRecord(reviewRecord)
     const expected = normalizeReceiptSha256(args.expectedReviewSha256, 'expectedReviewSha256')
     if (expected !== undefined && expected !== record.reviewSha256) {
       throw new ForgeError('Review record SHA-256 differs from the accepted fingerprint')
     }
 
-    const result = await compareOutput({ ...record.policy, baselineDir: args.baselineDir, candidateDir: args.candidateDir,
-      baselineReceiptSha256: record.baselineReceiptSha256, candidateReceiptSha256: record.candidateReceiptSha256, expectDataOnly: true })
-    result.reviewReplayed = result.scope !== undefined
-    result.requireTmdl = record.requireTmdl
-    if (result.ok) result.evidence = { ...result.evidence, reviewSha256: record.reviewSha256 }
+    const result = await replayReview(record, args.baselineDir, args.candidateDir)
     return includeReviewMarkdown ? { ...result, reviewMarkdown: renderReviewMarkdown(result, { expectDataOnly: true }) } : result
+  } catch (error) {
+    return { ok: false, error: error.message }
+  }
+}
+
+export async function verifyReviewChain(args) {
+  try {
+    if (!isObject(args)) throw new ForgeError('Provide a review chain request object')
+    const unknown = Object.keys(args).find(key => !Object.hasOwn(verifyReviewChainTool.inputSchema.properties, key))
+    if (unknown !== undefined) throw new ForgeError(`Unknown review chain option: ${unknown}`)
+    const { reviewRecords, deliveries } = args
+    if (!Array.isArray(reviewRecords) || !reviewRecords.length || !Array.isArray(deliveries)
+      || deliveries.length !== reviewRecords.length + 1) {
+      throw new ForgeError('Provide at least one review record and one more delivery than review records')
+    }
+    for (const directory of deliveries) {
+      if (typeof directory !== 'string' || !directory.trim()) throw new ForgeError('Every delivery must be a directory path')
+    }
+    const expected = normalizeReceiptSha256(args.expectedChainSha256, 'expectedChainSha256')
+    const records = []
+    for (const [index, input] of reviewRecords.entries()) {
+      let record
+      try {
+        record = normalizeRecord(input)
+      } catch (error) {
+        return { ok: false, failedLink: index + 1, error: error.message }
+      }
+      const previous = records.at(-1)
+      if (previous && previous.candidateReceiptSha256 !== record.baselineReceiptSha256) {
+        return { ok: false, failedLink: index + 1, error: 'Adjacent review records do not connect',
+          expectedBaselineReceiptSha256: previous.candidateReceiptSha256, observedBaselineReceiptSha256: record.baselineReceiptSha256 }
+      }
+      records.push(record)
+    }
+    const chainSha256 = createHash('sha256').update(JSON.stringify({ schema: CHAIN_SCHEMA,
+      reviewSha256s: records.map(record => record.reviewSha256) })).digest('hex')
+    if (expected !== undefined && chainSha256 !== expected) {
+      return { ok: false, error: 'Review chain SHA-256 differs from the accepted fingerprint',
+        expectedChainSha256: expected, observedChainSha256: chainSha256 }
+    }
+    const links = []
+    for (const [index, record] of records.entries()) {
+      const review = await replayReview(record, deliveries[index], deliveries[index + 1])
+      const link = index + 1
+      if (!review.ok) return { ok: false, failedLink: link, error: review.error, links, review }
+      links.push({ link, scope: review.scope, ...review.evidence })
+    }
+    return { ok: true, chainSha256, links }
   } catch (error) {
     return { ok: false, error: error.message }
   }

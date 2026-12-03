@@ -13,7 +13,8 @@ import { buildRetention } from '../src/retention.mjs'
 import { compareOutput, verifyOutput } from '../src/receipt.mjs'
 import { renderReviewMarkdown } from '../src/review-markdown.mjs'
 import { runRefresh } from '../src/refresh.mjs'
-import { verifyReview } from '../src/review-record.mjs'
+import { verifyReview, verifyReviewChain } from '../src/review-record.mjs'
+import { isObject } from '../src/util.mjs'
 import { VERSION } from '../src/version.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -40,6 +41,7 @@ Usage:
   pbip-forge verify-output <generated-dir> [--json]
   pbip-forge refresh <job.json> [--json | --markdown]
   pbip-forge verify-review <review.json> <baseline-dir> <candidate-dir> [--expected-review-sha256 <hex>] [--json | --markdown]
+  pbip-forge verify-review-chain <chain.json> [--expected-chain-sha256 <hex>] [--json]
   pbip-forge compare-output <baseline-dir> <candidate-dir> [--expect-data-only] [--json | --markdown]
               [--baseline-receipt-sha256 <hex>] [--candidate-receipt-sha256 <hex>]
               [--max-removed-row-percent <number>] [--row-keys <json-file>] [--max-removed-key-percent <number>] [--row-locations]
@@ -83,7 +85,8 @@ function parseArgs(argv) {
     if (key === 'spec' || key === 'specPath' || key === 'output' || key === 'o' || key === 'target' || key === 'client' || key === 'template'
       || key === 'cohort-from' || key === 'observed-before' || key === 'max-removed-row-percent'
       || key === 'row-keys' || key === 'max-removed-key-percent' || key === 'column-map'
-      || key === 'baseline-receipt-sha256' || key === 'candidate-receipt-sha256' || key === 'expected-review-sha256') {
+      || key === 'baseline-receipt-sha256' || key === 'candidate-receipt-sha256' || key === 'expected-review-sha256'
+      || key === 'expected-chain-sha256') {
       const value = argv[++i]
       if (value === undefined || value.startsWith('--')) throw new ForgeError(`Provide a value for ${token}`)
       args.flags[key === 'o' ? 'output' : key] = value
@@ -200,6 +203,35 @@ async function install(targetArg) {
   console.log('Run "pbip-forge config codex|claude|qoder|..." for client snippets.')
 }
 
+async function readReviewRecord(file) {
+  const document = JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, ''))
+  return document?.ok === true ? document.reviewRecord : document
+}
+
+async function verifyChainFile(file, expectedChainSha256) {
+  const base = path.dirname(path.resolve(file))
+  const resolve = name => path.resolve(base, name)
+  const manifest = JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, ''))
+  if (!isObject(manifest) || Object.keys(manifest).some(key => !['deliveries', 'reviewPaths'].includes(key))) {
+    throw new ForgeError('Chain manifest must be an object with deliveries and reviewPaths')
+  }
+  const { deliveries, reviewPaths } = manifest
+  for (const [key, paths] of Object.entries({ deliveries, reviewPaths })) {
+    if (!Array.isArray(paths) || paths.some(name => typeof name !== 'string' || !name.trim())) {
+      throw new ForgeError(`Chain manifest ${key} must be an array of paths`)
+    }
+  }
+  const reviewRecords = []
+  for (const [index, name] of reviewPaths.entries()) {
+    try {
+      reviewRecords.push(await readReviewRecord(resolve(name)))
+    } catch (error) {
+      return { ok: false, failedLink: index + 1, error: `Could not read review record ${name}: ${error.message}` }
+    }
+  }
+  return verifyReviewChain({ deliveries: deliveries.map(resolve), reviewRecords, expectedChainSha256 })
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   const command = args._[0] ?? 'help'
@@ -226,6 +258,7 @@ async function main() {
     if (args.flags[flag] !== undefined && command !== 'compare-output') throw new ForgeError(`--${flag} is supported by compare-output`)
   }
   if (args.flags['expected-review-sha256'] !== undefined && command !== 'verify-review') throw new ForgeError('--expected-review-sha256 is supported by verify-review')
+  if (args.flags['expected-chain-sha256'] !== undefined && command !== 'verify-review-chain') throw new ForgeError('--expected-chain-sha256 is supported by verify-review-chain')
   if (args.flags.markdown && !['compare-output', 'refresh', 'verify-review'].includes(command)) throw new ForgeError('--markdown is supported by compare-output, refresh and verify-review')
   if (command === 'templates') {
     try {
@@ -370,13 +403,23 @@ async function main() {
     if (args._.length !== 4) throw new ForgeError('verify-review requires a review JSON file and two delivery directories')
     const unsupported = Object.keys(args.flags).find(flag => !['json', 'markdown', 'expected-review-sha256'].includes(flag))
     if (unsupported) throw new ForgeError(`Unsupported verify-review option: --${unsupported === 'validate' ? 'no-validate' : unsupported}`)
-    const document = JSON.parse((await readFile(args._[1], 'utf8')).replace(/^\uFEFF/, ''))
-    const result = await verifyReview({ reviewRecord: document?.ok === true ? document.reviewRecord : document,
+    const result = await verifyReview({ reviewRecord: await readReviewRecord(args._[1]),
       baselineDir: args._[2], candidateDir: args._[3], expectedReviewSha256: args.flags['expected-review-sha256'], includeReviewMarkdown: args.flags.markdown })
     if (args.flags.markdown) process.stdout.write(result.reviewMarkdown ?? renderReviewMarkdown(result))
     else if (args.flags.json) console.log(JSON.stringify(result, null, 2))
     else if (result.ok) console.log(`Verified review and replayed its data checks (${result.scope})\nReview SHA-256 ${result.evidence.reviewSha256}`)
     else console.error(`Review verification failed: ${result.error}`)
+    if (!result.ok) process.exitCode = 1
+    return
+  }
+  if (command === 'verify-review-chain') {
+    if (args._.length !== 2) throw new ForgeError('verify-review-chain requires one chain JSON file')
+    const unsupported = Object.keys(args.flags).find(flag => !['json', 'expected-chain-sha256'].includes(flag))
+    if (unsupported) throw new ForgeError(`Unsupported verify-review-chain option: --${unsupported === 'validate' ? 'no-validate' : unsupported}`)
+    const result = await verifyChainFile(args._[1], args.flags['expected-chain-sha256'])
+    if (args.flags.json) console.log(JSON.stringify(result, null, 2))
+    else if (result.ok) console.log(`Verified ${result.links.length} review link(s)\nChain SHA-256 ${result.chainSha256}`)
+    else console.error(`Chain verification failed${result.failedLink ? ` at link ${result.failedLink}` : ''}: ${result.error}`)
     if (!result.ok) process.exitCode = 1
     return
   }

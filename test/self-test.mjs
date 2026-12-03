@@ -966,6 +966,92 @@ try {
     assert.equal((await run('verify-output', 'baseline')).receiptSha256, baseline.receiptSha256)
   })
 
+  await check('replays an ordered delivery chain and detects gaps, substitutions and truncation', async () => {
+    const directory = path.join(workDir, 'portable delivery history')
+    const receipts = path.join(directory, 'handoff')
+    await fs.mkdir(receipts, { recursive: true })
+    const write = (name, value) => fs.writeFile(path.join(receipts, name), JSON.stringify(value))
+    const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd: directory })).stdout)
+    const setRevenue = revenue => fs.writeFile(path.join(receipts, 'sales.csv'),
+      `Date,Region,Channel,Revenue,Target,Orders\n2026-01-01,North,Direct,${revenue},100,1\n`)
+    await write('batch.json', { id: 'history', templateId: 'sales-executive', variants: [{ id: 'month', csv: 'sales.csv' }] })
+    await setRevenue(100)
+    await run('batch', 'handoff/batch.json', '--output', 'handoff/a', '--no-validate')
+    const revise = async (baselineDir, outputDir, revenue) => {
+      await setRevenue(revenue)
+      await write('refresh.json', { manifestPath: 'batch.json', baselineDir, outputDir,
+        policy: { rowKeys: [{ table: 'Sales', columns: ['Date', 'Region', 'Channel'] }], maxRemovedKeyPercent: 0 } })
+      return run('refresh', 'handoff/refresh.json')
+    }
+    const ab = await revise('a', 'b', 101)
+    const bc = await revise('b', 'c', 102)
+    await write('ab.json', ab)
+    await write('bc.json', bc.reviewRecord)
+    assert.equal((await run('verify-review', 'handoff/ab.json', 'handoff/a', 'handoff/b')).ok, true)
+    assert.equal((await run('verify-review', 'handoff/bc.json', 'handoff/b', 'handoff/c')).ok, true)
+
+    const manifest = { deliveries: ['a', 'b', 'c'], reviewPaths: ['ab.json', 'bc.json'] }
+    const chain = (...flags) => run('verify-review-chain', 'handoff/chain.json', ...flags)
+    await write('chain.json', manifest)
+    const before = await treeBytes(receipts)
+    const checked = await chain()
+    assert.equal(checked.ok, true, checked.error)
+    assert.deepEqual(checked.links, [ab, bc].map(({ reviewRecord }, index) => ({
+      link: index + 1, scope: 'data-only', reviewSha256: reviewRecord.reviewSha256,
+      baselineReceiptSha256: reviewRecord.baselineReceiptSha256, candidateReceiptSha256: reviewRecord.candidateReceiptSha256,
+    })))
+    const pin = ['--expected-chain-sha256', checked.chainSha256]
+    assert.match(checked.chainSha256, /^[a-f0-9]{64}$/)
+    assert.deepEqual(await chain(...pin), checked)
+    assert.deepEqual(await treeBytes(receipts), before)
+    await fs.cp(receipts, path.join(directory, 'moved'), { recursive: true })
+    assert.deepEqual(await run('verify-review-chain', 'moved/chain.json', ...pin), checked)
+
+    const name = 'powerbi_verify_review_chain'
+    const request = { deliveries: manifest.deliveries.map(item => path.join(receipts, item)),
+      reviewRecords: [ab.reviewRecord, bc.reviewRecord], expectedChainSha256: checked.chainSha256 }
+    const native = new Map()
+    apply({ tools: { register(tool) { native.set(tool.name, tool) } } })
+    assert.deepEqual(JSON.parse(await native.get(name).execute(request)), checked)
+    const server = fileURLToPath(new URL('../mcp/server.mjs', import.meta.url))
+    const mcp = exec(process.execPath, [server], { timeout: 120_000 })
+    mcp.child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: request } }) + '\n')
+    assert.deepEqual(JSON.parse(JSON.parse((await mcp).stdout).result.content[0].text), checked)
+
+    const blocked = async (manifest, verify, ...flags) => {
+      await write('chain.json', manifest)
+      await assert.rejects(chain(...flags), error => {
+        assert.equal(error.code, 1)
+        verify(JSON.parse(error.stdout))
+        return true
+      })
+    }
+    await blocked({ ...manifest, deliveries: ['unused1', 'unused2', 'unused3'], reviewPaths: ['bc.json', 'ab.json'] }, result => {
+      assert.equal(result.failedLink, 2)
+      assert.match(result.error, /do not connect/)
+    })
+    await blocked({ ...manifest, deliveries: ['a', 'b', 'a'] }, result => {
+      assert.equal(result.failedLink, 2)
+      assert.equal(result.review.candidate.ok, true)
+      assert.equal(result.review.candidatePin.status, 'mismatch')
+    })
+    const truncated = { deliveries: ['a', 'b'], reviewPaths: ['ab.json'] }
+    await blocked(truncated, result => {
+      assert.match(result.error, /differs from the accepted fingerprint/)
+    }, ...pin)
+    assert.equal((await chain()).ok, true)
+
+    await write('refresh.json', { manifestPath: 'batch.json', baselineDir: 'a', reviewOnly: true })
+    const direct = await run('refresh', 'handoff/refresh.json')
+    assert.equal(direct.reviewRecord.candidateReceiptSha256, bc.reviewRecord.candidateReceiptSha256)
+    await write('ac.json', direct.reviewRecord)
+    await blocked({ deliveries: ['a', 'c'], reviewPaths: ['ac.json'] }, result => {
+      assert.equal(result.expectedChainSha256, checked.chainSha256)
+      assert.notEqual(result.observedChainSha256, checked.chainSha256)
+    }, ...pin)
+    assert.equal((await chain()).ok, true)
+  })
+
   await check('event refresh advances a pinned retention report and applies policy before delivery', async () => {
     const directory = path.join(workDir, 'scheduled retention')
     await fs.mkdir(directory)

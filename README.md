@@ -67,6 +67,8 @@ node bin/pbip-forge.mjs retention examples/retention-events.csv --cohort-from 20
 
 接收方可用 `verify-review` 读取保存的复核记录，对两份交付复验文件完整性和原定业务规则。 [交付后复验](docs/WORKFLOW-VERIFICATION.md#交付后复验)
 
+需要验收多期历史时，`verify-review-chain` 会按顺序复验每一期，并检查相邻交付的回执是否衔接。 [多期交付复验](docs/WORKFLOW-VERIFICATION.md#多期交付复验)
+
 `batch` 和 `retention` 的输出随附 `build-receipt.json`，记录输入与交付文件的 SHA-256。复制、解压或传输整个输出目录后，运行 `verify-output` 可定位新增、缺失和被修改的文件，包括换绑到另一个有效指标的图表。Codex 与 DSH 可调用 `powerbi_verify_output`。
 
 ```powershell
