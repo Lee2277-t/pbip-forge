@@ -85,9 +85,9 @@ function normalizeRecord(input) {
   return record
 }
 
-async function replayReview(record, baselineDir, candidateDir) {
+async function replayReview(record, baselineDir, candidateDir, textState) {
   const result = await compareOutput({ ...record.policy, baselineDir, candidateDir,
-    baselineReceiptSha256: record.baselineReceiptSha256, candidateReceiptSha256: record.candidateReceiptSha256, expectDataOnly: true })
+    baselineReceiptSha256: record.baselineReceiptSha256, candidateReceiptSha256: record.candidateReceiptSha256, expectDataOnly: true }, textState)
   result.reviewReplayed = result.scope !== undefined
   result.requireTmdl = record.requireTmdl
   if (result.ok) result.evidence = { ...result.evidence, reviewSha256: record.reviewSha256 }
@@ -171,8 +171,9 @@ async function replayChain(args) {
         expectedChainSha256: expected, observedChainSha256: chainSha256, ...history }
     }
     const links = []
+    const textState = {}
     for (let index = start; index < records.length; index++) {
-      const review = await replayReview(records[index], deliveries[index], deliveries[index + 1])
+      const review = await replayReview(records[index], deliveries[index], deliveries[index + 1], textState)
       const link = index + 1
       if (!review.ok) return { ok: false, failedLink: link, error: review.error, links, review, ...history }
       links.push({ link, scope: review.scope, ...review.evidence })

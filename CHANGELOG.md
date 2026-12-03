@@ -28,6 +28,7 @@
 - The same command accepts a trusted previous chain digest and link count to replay new links while earlier delivery directories are archived.
 - A bundled walkthrough runs a synthetic sales update through preview, pinned delivery, receiver replay, and a blocked update.
 - Multi-period verification can emit a shareable Markdown report with replayed links, trusted historical coverage, and receipt mismatches.
+- Chain replay reuses verified TMDL text between adjacent comparisons while rechecking the full file inventory for each link.
 
 ## 1.0.2 — 2026-11-18
 

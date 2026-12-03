@@ -154,6 +154,8 @@ node bin/pbip-forge.mjs verify-review-chain chain.json --json
 
 Codex 和 DSH 可调用只读工具 `powerbi_verify_review_chain`，传入目录数组 `deliveries`、已读取的对象数组 `reviewRecords` 和可选的可信摘要 `expectedChainSha256`。多期复验与单期复验使用同样的交付文件和业务规则检查。
 
+每一期都会重新核对两份交付的文件哈希。共用交付的表文件通过再次校验后，可复用本次运行中已读过的 TMDL 文本。
+
 ##### 验收新增期次
 
 上次验收保存了链摘要和期数时，可在 `chain.json` 中追加本期目录和复核记录，随后传入先前保存的两项值。示例从此前验收的两期继续。

@@ -1124,6 +1124,49 @@ try {
     await write('chain.json', { ...extended, deliveries: ['archived-a', 'archived-b', 'c', 'd'] })
     assert.deepEqual(await chain(...resumeFlags(resumed.linkCount, resumed.chainSha256)),
       { ...full, previousLinkCount: 2, linkCount: 3, links: full.links.slice(2) })
+
+    // Trace text reads separately from the independent inventory hash streams.
+    const model = path.join(path.dirname(ab.variants[0].project),
+      `${path.basename(ab.variants[0].project, '.pbip')}.SemanticModel`, 'definition', 'tables', 'Sales.tmdl')
+    const trace = `
+      import streams from 'node:fs'
+      import fs from 'node:fs/promises'
+      import path from 'node:path'
+      import { syncBuiltinESMExports } from 'node:module'
+      const [module, serialized, model] = process.argv.slice(1)
+      const request = JSON.parse(serialized)
+      const middle = path.join(request.deliveries[1], 'build-receipt.json')
+      const readFile = fs.readFile
+      const createReadStream = streams.createReadStream
+      let textReads = 0
+      let inventoryReads = 0
+      let middleReads = 0
+      let corrupt = false
+      streams.createReadStream = (file, ...options) => {
+        if (file === model) inventoryReads++
+        return createReadStream(file, ...options)
+      }
+      fs.readFile = async (file, ...options) => {
+        if (file === model) textReads++
+        if (file === middle && corrupt && ++middleReads === 2) await fs.appendFile(model, '\\n')
+        return readFile(file, ...options)
+      }
+      syncBuiltinESMExports()
+      const { verifyReviewChain } = await import(module)
+      const normal = await verifyReviewChain(request)
+      const counts = { textReads, inventoryReads }
+      corrupt = true
+      const changed = await verifyReviewChain(request)
+      console.log(JSON.stringify({ normal, counts, changed }))
+    `
+    const verifier = new URL('../src/review-record.mjs', import.meta.url).href
+    const traced = await exec(process.execPath, ['--input-type=module', '-e', trace, verifier, JSON.stringify(request), model],
+      { cwd: directory, timeout: 120_000 })
+    const observed = JSON.parse(traced.stdout)
+    assert.deepEqual(observed.normal, checked)
+    assert.deepEqual(observed.counts, { textReads: 1, inventoryReads: 2 })
+    assert.equal(observed.changed.failedLink, 2)
+    assert.equal(observed.changed.review.baseline.issues.find(issue => issue.path.endsWith('/Sales.tmdl'))?.code, 'modified')
   })
 
   await check('event refresh advances a pinned retention report and applies policy before delivery', async () => {

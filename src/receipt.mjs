@@ -136,33 +136,52 @@ async function verifiedText(dir, file, expected) {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
 }
 
-async function keyedTableFiles(output, keys) {
+function tableTextCache(output) {
+  return { directory: output.result.outputDir, entries: new Map(), remainingBytes: 4 * 1024 * 1024 }
+}
+
+function tableTextReader(output, cache) {
+  return async file => {
+    const hash = output.files.get(file)
+    const cached = cache?.entries.get(file)
+    if (cached && cached.hash === hash) return cached.text
+    const text = await verifiedText(output.result.outputDir, file, hash)
+    const size = text.length * 2
+    if (cache && !cached && cache.entries.size < 128 && size <= cache.remainingBytes) {
+      cache.entries.set(file, { hash, text })
+      cache.remainingBytes -= size
+    }
+    return text
+  }
+}
+
+async function keyedTableFiles(output, keys, readText) {
   const entries = new Map()
   for (const [file, hash] of output.files) {
     const match = /^(.*\.SemanticModel)\/definition\/tables\/[^/]+\.tmdl$/.exec(file)
     if (!match) continue
-    const table = readTmdlTableName(await verifiedText(output.result.outputDir, file, hash))
+    const table = readTmdlTableName(await readText(file))
     if (!keys.has(table)) continue
     const id = JSON.stringify([match[1], table])
     if (entries.has(id)) throw new ForgeError(`Duplicate model table "${table}" in ${match[1]}`)
-    entries.set(id, { table, file, hash, dir: output.result.outputDir })
+    entries.set(id, { table, file, hash })
   }
   return entries
 }
 
-async function compareKeyedTables(baseline, candidate, keys, includeRowLocations) {
-  const [oldTables, newTables] = await Promise.all([keyedTableFiles(baseline, keys), keyedTableFiles(candidate, keys)])
+async function compareKeyedTables(baseline, candidate, keys, includeRowLocations, [readOld, readNew]) {
+  const [oldTables, newTables] = await Promise.all([keyedTableFiles(baseline, keys, readOld), keyedTableFiles(candidate, keys, readNew)])
   const results = []
   const matched = new Set()
-  const readTable = async (entry) => entry ? inlineTable(await verifiedText(entry.dir, entry.file, entry.hash), includeRowLocations) : null
+  const readTable = async (entry, readText) => entry ? inlineTable(await readText(entry.file), includeRowLocations) : null
   for (const id of [...new Set([...oldTables.keys(), ...newTables.keys()])].sort()) {
     const before = oldTables.get(id)
     const after = newTables.get(id)
     const table = (after ?? before).table
     matched.add(table)
     const config = keys.get(table)
-    const oldRows = await readTable(before)
-    const newRows = before && before.hash === after?.hash ? oldRows : await readTable(after)
+    const oldRows = await readTable(before, readOld)
+    const newRows = before && before.hash === after?.hash ? oldRows : await readTable(after, readNew)
     results.push({ table, columns: config.columns, baselinePath: before?.file, candidatePath: after?.file,
       ...compareKeyedRows(oldRows, newRows, config) })
   }
@@ -222,7 +241,7 @@ function modelGraphLookup(output) {
   }
 }
 
-async function classifyFile(file, baselineDir, candidateDir, workflow, [oldLookup, newLookup]) {
+async function classifyFile(file, baselineDir, candidateDir, workflow, [oldLookup, newLookup], [readOld, readNew]) {
   const { key, code, before, after } = file
   const parts = key.split('/')
   const readPair = () => Promise.all([verifiedText(baselineDir, key, before), verifiedText(candidateDir, key, after)])
@@ -236,7 +255,7 @@ async function classifyFile(file, baselineDir, candidateDir, workflow, [oldLooku
   if (modelIndex !== -1) {
     if (parts.at(-2) === 'tables' && key.endsWith('.tmdl')) {
       const [oldText, newText] = await Promise.all([
-        before && verifiedText(baselineDir, key, before), after && verifiedText(candidateDir, key, after),
+        before && readOld(key), after && readNew(key),
       ])
       const oldTable = oldText && inlineTable(oldText)
       const newTable = newText && inlineTable(newText)
@@ -295,7 +314,7 @@ function compareRetentionWindows(baseline, candidate) {
   return { status, baseline: before, candidate: after, issues }
 }
 
-async function compareDeliveries(args) {
+async function compareDeliveries(args, textState) {
   try {
     const { baselineDir, candidateDir, expectDataOnly = false, maxRemovedRowPercent, rowKeys, maxRemovedKeyPercent,
       includeRowLocations = false } = args ?? {}
@@ -329,6 +348,12 @@ async function compareDeliveries(args) {
       return { ok: false, error: 'Compare outputs from the same workflow', ...verification }
     }
     const [oldOutput, newOutput] = outcomes.map(outcome => outcome.value)
+    // Both deliveries passed a fresh byte inventory before any text from an earlier link can be used.
+    const previous = textState?.candidate
+    const oldText = textState && (previous?.directory === baseline.outputDir ? previous : tableTextCache(oldOutput))
+    const newText = textState && tableTextCache(newOutput)
+    if (textState) textState.candidate = newText
+    const tableReaders = [tableTextReader(oldOutput, oldText), tableTextReader(newOutput, newText)]
     const inputs = digestChanges(oldOutput.inputs, newOutput.inputs)
       .map(({ key, ...change }) => ({ ...change, id: key }))
     const files = []
@@ -337,7 +362,7 @@ async function compareDeliveries(args) {
     }))
     for (const change of digestChanges(oldOutput.files, newOutput.files)) {
       const { key, ...detail } = change
-      const classification = await classifyFile(change, baseline.outputDir, candidate.outputDir, baseline.workflow, lookups)
+      const classification = await classifyFile(change, baseline.outputDir, candidate.outputDir, baseline.workflow, lookups, tableReaders)
       files.push({ ...detail, path: key, ...classification })
     }
     const retentionWindow = compareRetentionWindows(baseline, candidate)
@@ -351,7 +376,7 @@ async function compareDeliveries(args) {
       if (!windowAdvanced && inputs.length + files.length === 0) scope = 'identical'
       else if (dataOnly) scope = 'data-only'
     }
-    const keyedTables = keys.size ? await compareKeyedTables(oldOutput, newOutput, keys, includeRowLocations) : undefined
+    const keyedTables = keys.size ? await compareKeyedTables(oldOutput, newOutput, keys, includeRowLocations, tableReaders) : undefined
     const keyPolicy = maxRemovedKeyPercent === undefined ? undefined : { maxRemovedKeyPercent, violations: [] }
     if (keyPolicy) {
       for (const entry of keyedTables) {
@@ -395,13 +420,13 @@ async function compareDeliveries(args) {
   }
 }
 
-export async function compareOutput(args) {
+export async function compareOutput(args, textState) {
   if (!isObject(args)) return { ok: false, error: 'Provide a comparison request object' }
   const unknown = Object.keys(args).find(key => !Object.hasOwn(compareOutputTool.inputSchema.properties, key))
   if (unknown !== undefined) return { ok: false, error: `Unknown comparison option: ${unknown}` }
   const { includeReviewMarkdown = false, expectDataOnly } = args ?? {}
   if (typeof includeReviewMarkdown !== 'boolean') return { ok: false, error: 'includeReviewMarkdown must be a boolean' }
-  const result = await compareDeliveries(args)
+  const result = await compareDeliveries(args, textState)
   return includeReviewMarkdown ? { ...result, reviewMarkdown: renderReviewMarkdown(result, { expectDataOnly: expectDataOnly === true }) } : result
 }
 
