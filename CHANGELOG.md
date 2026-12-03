@@ -23,6 +23,7 @@
 - Opt-in local comparison returns bounded TMDL line references for keyed problems, including pairs across reordered versions.
 - Review-only refresh stages and checks a candidate before delivery. Delivery can require the exact receipt from the accepted review.
 - A refresh review fingerprint binds both receipts, the checked policy, and the strict TMDL requirement to the accepted review.
+- Successful refreshes emit a portable review record. `verify-review` checks it against delivered files and replays its data rules locally.
 
 ## 1.0.2 — 2026-11-18
 

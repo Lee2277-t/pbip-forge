@@ -821,7 +821,7 @@ try {
     assert.deepEqual(await treeBytes(file('last')), original)
   })
 
-  await check('refresh reviews without delivery and requires the approved candidate receipt on delivery', async () => {
+  await check('refresh preserves and independently verifies the accepted review record', async () => {
     const directory = path.join(workDir, 'review and approve')
     await fs.mkdir(directory)
     const file = name => path.join(directory, name)
@@ -852,6 +852,9 @@ try {
     const reviewSha256 = preview.review.evidence.reviewSha256
     assert.match(reviewSha256, /^[a-f0-9]{64}$/)
     assert.match(preview.review.reviewMarkdown, new RegExp(reviewSha256))
+    assert.equal(preview.reviewRecord.reviewSha256, reviewSha256)
+    assert.deepEqual(preview.reviewRecord.policy, job.policy)
+    assert.ok(!JSON.stringify(preview.reviewRecord).includes(directory))
     assert.ok((await fs.readdir(file('tmp'))).every(name => !name.startsWith('.pbip-refresh-')))
     const approvedHash = preview.review.evidence.candidateReceiptSha256
 
@@ -909,6 +912,7 @@ try {
     assert.equal(delivered.ok, true, delivered.error)
     assert.equal(delivered.review.candidatePin.status, 'matched')
     assert.equal(delivered.review.reviewPin.status, 'matched')
+    assert.deepEqual(delivered.reviewRecord, preview.reviewRecord)
     assert.equal((await run('verify-output', 'destination')).receiptSha256, approvedHash)
     await assert.rejects(run('compare-output', 'baseline', 'destination', '--candidate-receipt-sha256', newerPreview.review.evidence.candidateReceiptSha256), error => {
       assert.equal(error.code, 1)
@@ -918,6 +922,44 @@ try {
     await assert.rejects(refresh({ reviewOnly: true, candidateReceiptSha256: 'invalid' }), error => {
       assert.equal(JSON.parse(error.stdout).phase, 'setup')
       assert.match(error.stdout, /candidateReceiptSha256 must be a 64-character/)
+      return true
+    })
+    await fs.writeFile(file('review.json'), JSON.stringify(preview))
+    const verify = (record, candidate = 'destination') => run('verify-review', record, 'baseline', candidate,
+      '--expected-review-sha256', reviewSha256)
+    const replayed = await verify('review.json')
+    assert.equal(replayed.ok, true, replayed.error)
+    assert.equal(replayed.reviewReplayed, true)
+    assert.equal(replayed.baselinePin.status, 'matched')
+    assert.equal(replayed.candidatePin.status, 'matched')
+    assert.equal(replayed.evidence.reviewSha256, reviewSha256)
+    const corruptedRecord = { ...preview.reviewRecord, policy: alteredPolicy }
+    await fs.writeFile(file('record-edited.json'), JSON.stringify(corruptedRecord))
+    await assert.rejects(verify('record-edited.json'), error => {
+      assert.match(JSON.parse(error.stdout).error, /differs from its contents/)
+      return true
+    })
+    await fs.writeFile(file('record-replaced.json'), JSON.stringify(newerPreview.reviewRecord))
+    await assert.rejects(verify('record-replaced.json'), error => {
+      assert.match(JSON.parse(error.stdout).error, /differs from the accepted fingerprint/)
+      return true
+    })
+    await setRevenue(102)
+    await run('batch', 'batch.json', '--output', 'substitute', '--no-validate')
+    await assert.rejects(verify('review.json', 'substitute'), error => {
+      const result = JSON.parse(error.stdout)
+      assert.equal(result.candidate.ok, true)
+      assert.equal(result.candidatePin.status, 'mismatch')
+      assert.equal(result.reviewReplayed, false)
+      return true
+    })
+    const project = path.join(file('destination'), 'month', path.basename(delivered.variants[0].project))
+    await fs.appendFile(project, '\n')
+    await assert.rejects(verify('review.json'), error => {
+      const result = JSON.parse(error.stdout)
+      assert.equal(result.candidatePin.status, 'matched')
+      assert.equal(result.candidate.ok, false)
+      assert.equal(result.candidate.issues[0].code, 'modified')
       return true
     })
     assert.ok((await fs.readdir(file('tmp'))).every(name => !name.startsWith('.pbip-refresh-')))

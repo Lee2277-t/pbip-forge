@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -6,11 +5,10 @@ import { buildBatch, requireNewDirectory } from './batch.mjs'
 import { compareOutput, compareOutputTool, normalizeReceiptSha256, RECEIPT_FILE } from './receipt.mjs'
 import { buildRetention, retentionTool } from './retention.mjs'
 import { renderReviewMarkdown } from './review-markdown.mjs'
+import { createReviewRecord, refreshPolicyProperties } from './review-record.mjs'
 import { ForgeError, isObject } from './util.mjs'
-import { VERSION } from './version.mjs'
 
-const { rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent, baselineReceiptSha256, candidateReceiptSha256 } = compareOutputTool.inputSchema.properties
-const policyProperties = { rowKeys, maxRemovedRowPercent, maxRemovedKeyPercent }
+const { baselineReceiptSha256, candidateReceiptSha256 } = compareOutputTool.inputSchema.properties
 const { eventsPath, cohortFrom, observedBefore, columnMap } = retentionTool.inputSchema.properties
 const retentionProperties = { eventsPath, cohortFrom, observedBefore, columnMap }
 
@@ -29,7 +27,7 @@ export const refreshTool = {
       reviewOnly: { type: 'boolean', description: 'Build and compare a temporary candidate without writing a delivery.' },
       outputDir: { type: 'string', description: 'New delivery directory outside the baseline. Required for delivery.' },
       requireTmdl: { type: 'boolean', description: 'Require the TMDL serializer and written field-binding checks.' },
-      policy: { type: 'object', properties: policyProperties, additionalProperties: false },
+      policy: { type: 'object', properties: refreshPolicyProperties, additionalProperties: false },
     },
     required: ['baselineDir'],
     oneOf: [{ required: ['manifestPath'] }, { required: ['retention'] }],
@@ -47,19 +45,6 @@ async function resolvedWritePath(file) {
   }
 }
 
-function orderedJson(value) {
-  if (Array.isArray(value)) return value.map(orderedJson)
-  if (isObject(value)) return Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJson(value[key])]))
-  return value
-}
-
-function fingerprintReview(evidence, requireTmdl, policy) {
-  const record = { schema: 'pbip-forge.refresh-review.v1', version: VERSION,
-    baselineReceiptSha256: evidence.baselineReceiptSha256, candidateReceiptSha256: evidence.candidateReceiptSha256,
-    requireTmdl, policy }
-  return createHash('sha256').update(JSON.stringify(orderedJson(record))).digest('hex')
-}
-
 export async function runRefresh(args, baseDir = process.cwd()) {
   let stage
   let phase = 'setup'
@@ -75,7 +60,7 @@ export async function runRefresh(args, baseDir = process.cwd()) {
     if (typeof requireTmdl !== 'boolean') throw new ForgeError('requireTmdl must be a boolean')
     if (typeof reviewOnly !== 'boolean') throw new ForgeError('reviewOnly must be a boolean')
     if (!isObject(policy)) throw new ForgeError('Provide a refresh policy object')
-    const unsupported = Object.keys(policy).find(key => !Object.hasOwn(policyProperties, key))
+    const unsupported = Object.keys(policy).find(key => !Object.hasOwn(refreshPolicyProperties, key))
     if (unsupported !== undefined) throw new ForgeError(`Unknown refresh policy option: ${unsupported}`)
     const resolve = (value, key) => {
       if (typeof value !== 'string' || !value.trim()) throw new ForgeError(`Provide ${key}`)
@@ -121,8 +106,9 @@ export async function runRefresh(args, baseDir = process.cwd()) {
       ok: candidate.ok, workflow: candidate.workflow, expectedFiles: candidate.expectedFiles, actualFiles: candidate.actualFiles,
       issues: candidate.issues, error: candidate.error,
     } } : proof
-    if (review.ok) {
-      const observedSha256 = fingerprintReview(review.evidence, requireTmdl, policy)
+    const reviewRecord = review.ok ? createReviewRecord(review.evidence, requireTmdl, policy) : undefined
+    if (reviewRecord) {
+      const observedSha256 = reviewRecord.reviewSha256
       review.evidence.reviewSha256 = observedSha256
       review.requireTmdl = requireTmdl
       if (pinnedReview !== undefined) {
@@ -139,7 +125,7 @@ export async function runRefresh(args, baseDir = process.cwd()) {
 
     warnings.push(...(built.warnings ?? []))
     if (review.retentionWindow?.status === 'unavailable') warnings.push('Legacy baseline receipt: retention dates are unavailable for comparison.')
-    if (reviewOnly) return { ok: true, reviewOnly, review, warnings }
+    if (reviewOnly) return { ok: true, reviewOnly, reviewRecord, review, warnings }
 
     phase = 'delivery'
     const deliveredPath = file => path.join(outputDir, path.relative(candidateDir, file))
@@ -148,7 +134,7 @@ export async function runRefresh(args, baseDir = process.cwd()) {
       : { ...built, project: deliveredPath(built.project), csv: deliveredPath(built.csv), manifest: deliveredPath(built.manifest) }
     await requireNewDirectory(outputDir, 'Refresh output')
     await rename(candidateDir, outputDir)
-    return { ...delivery, ok: true, outputDir, receipt: path.join(outputDir, RECEIPT_FILE), review, warnings }
+    return { ...delivery, ok: true, outputDir, receipt: path.join(outputDir, RECEIPT_FILE), reviewRecord, review, warnings }
   } catch (error) {
     return { ok: false, phase, error: error.message, details: error.details ?? [], warnings }
   } finally {

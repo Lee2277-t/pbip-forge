@@ -51,7 +51,8 @@ export function renderReviewMarkdown(result, { expectDataOnly = false } = {}) {
     ]])
   }
   if (evidence?.reviewSha256) {
-    table(lines, 'Refresh review fingerprint', ['Observed SHA-256', 'Expected SHA-256', 'Strict TMDL', 'Outcome'], [[
+    const engineLabel = result.reviewReplayed ? 'Recorded strict TMDL' : 'Strict TMDL'
+    table(lines, 'Refresh review fingerprint', ['Observed SHA-256', 'Expected SHA-256', engineLabel, 'Outcome'], [[
       evidence.reviewSha256, reviewPin?.expectedSha256, requireTmdl ? 'Required' : 'Optional', reviewPin?.status ?? 'Recorded',
     ]])
   }

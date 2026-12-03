@@ -10,6 +10,7 @@ import { compareOutput, compareOutputTool, verifyOutput, verifyOutputTool } from
 import { VERSION } from '../src/version.mjs'
 import { batchTool, runBatchTool } from '../src/batch.mjs'
 import { refreshTool, runRefresh } from '../src/refresh.mjs'
+import { verifyReview, verifyReviewTool } from '../src/review-record.mjs'
 
 const SERVER_INFO = { name: 'pbip-forge', version: VERSION }
 const SUPPORTED_PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18']
@@ -84,7 +85,7 @@ const OPEN_TOOL = {
   },
 }
 
-const TOOLS = [CREATE_TOOL, HELP_TOOL, TEMPLATE_TOOL, batchTool, retentionTool, validateTool, verifyOutputTool, compareOutputTool, refreshTool, OPEN_TOOL]
+const TOOLS = [CREATE_TOOL, HELP_TOOL, TEMPLATE_TOOL, batchTool, retentionTool, validateTool, verifyOutputTool, compareOutputTool, refreshTool, verifyReviewTool, OPEN_TOOL]
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`)
@@ -118,6 +119,10 @@ async function callTool(name, args = {}) {
   }
   if (name === refreshTool.name) {
     const result = await runRefresh(args)
+    return textResult(result, !result.ok)
+  }
+  if (name === verifyReviewTool.name) {
+    const result = await verifyReview(args)
     return textResult(result, !result.ok)
   }
   if (name === verifyOutputTool.name) {

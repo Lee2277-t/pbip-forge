@@ -13,6 +13,7 @@ import { buildRetention } from '../src/retention.mjs'
 import { compareOutput, verifyOutput } from '../src/receipt.mjs'
 import { renderReviewMarkdown } from '../src/review-markdown.mjs'
 import { runRefresh } from '../src/refresh.mjs'
+import { verifyReview } from '../src/review-record.mjs'
 import { VERSION } from '../src/version.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -38,6 +39,7 @@ Usage:
   pbip-forge validate <project.pbip> [--require-tmdl] [--json]
   pbip-forge verify-output <generated-dir> [--json]
   pbip-forge refresh <job.json> [--json | --markdown]
+  pbip-forge verify-review <review.json> <baseline-dir> <candidate-dir> [--expected-review-sha256 <hex>] [--json | --markdown]
   pbip-forge compare-output <baseline-dir> <candidate-dir> [--expect-data-only] [--json | --markdown]
               [--baseline-receipt-sha256 <hex>] [--candidate-receipt-sha256 <hex>]
               [--max-removed-row-percent <number>] [--row-keys <json-file>] [--max-removed-key-percent <number>] [--row-locations]
@@ -81,7 +83,7 @@ function parseArgs(argv) {
     if (key === 'spec' || key === 'specPath' || key === 'output' || key === 'o' || key === 'target' || key === 'client' || key === 'template'
       || key === 'cohort-from' || key === 'observed-before' || key === 'max-removed-row-percent'
       || key === 'row-keys' || key === 'max-removed-key-percent' || key === 'column-map'
-      || key === 'baseline-receipt-sha256' || key === 'candidate-receipt-sha256') {
+      || key === 'baseline-receipt-sha256' || key === 'candidate-receipt-sha256' || key === 'expected-review-sha256') {
       const value = argv[++i]
       if (value === undefined || value.startsWith('--')) throw new ForgeError(`Provide a value for ${token}`)
       args.flags[key === 'o' ? 'output' : key] = value
@@ -223,7 +225,8 @@ async function main() {
     'baseline-receipt-sha256', 'candidate-receipt-sha256', 'row-locations']) {
     if (args.flags[flag] !== undefined && command !== 'compare-output') throw new ForgeError(`--${flag} is supported by compare-output`)
   }
-  if (args.flags.markdown && !['compare-output', 'refresh'].includes(command)) throw new ForgeError('--markdown is supported by compare-output and refresh')
+  if (args.flags['expected-review-sha256'] !== undefined && command !== 'verify-review') throw new ForgeError('--expected-review-sha256 is supported by verify-review')
+  if (args.flags.markdown && !['compare-output', 'refresh', 'verify-review'].includes(command)) throw new ForgeError('--markdown is supported by compare-output, refresh and verify-review')
   if (command === 'templates') {
     try {
       const templates = await templateCatalog(args._[1])
@@ -360,6 +363,21 @@ async function main() {
       jsonOrText({ ok: false, error: error.message }, args.flags)
       process.exitCode = 1
     }
+    return
+  }
+  if (command === 'verify-review') {
+    if (args.flags.markdown && args.flags.json) throw new ForgeError('Choose either --json or --markdown')
+    if (args._.length !== 4) throw new ForgeError('verify-review requires a review JSON file and two delivery directories')
+    const unsupported = Object.keys(args.flags).find(flag => !['json', 'markdown', 'expected-review-sha256'].includes(flag))
+    if (unsupported) throw new ForgeError(`Unsupported verify-review option: --${unsupported === 'validate' ? 'no-validate' : unsupported}`)
+    const document = JSON.parse((await readFile(args._[1], 'utf8')).replace(/^\uFEFF/, ''))
+    const result = await verifyReview({ reviewRecord: document?.ok === true ? document.reviewRecord : document,
+      baselineDir: args._[2], candidateDir: args._[3], expectedReviewSha256: args.flags['expected-review-sha256'], includeReviewMarkdown: args.flags.markdown })
+    if (args.flags.markdown) process.stdout.write(result.reviewMarkdown ?? renderReviewMarkdown(result))
+    else if (args.flags.json) console.log(JSON.stringify(result, null, 2))
+    else if (result.ok) console.log(`Verified review and replayed its data checks (${result.scope})\nReview SHA-256 ${result.evidence.reviewSha256}`)
+    else console.error(`Review verification failed: ${result.error}`)
+    if (!result.ok) process.exitCode = 1
     return
   }
   if (command === 'refresh') {

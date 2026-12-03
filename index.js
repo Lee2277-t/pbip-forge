@@ -7,6 +7,7 @@ import { buildRetention, retentionTool } from './src/retention.mjs'
 import { compareOutput, compareOutputTool, verifyOutput, verifyOutputTool } from './src/receipt.mjs'
 import { batchTool, runBatchTool } from './src/batch.mjs'
 import { refreshTool, runRefresh } from './src/refresh.mjs'
+import { verifyReview, verifyReviewTool } from './src/review-record.mjs'
 
 export const name = 'pbip-forge'
 export const inject = ['tools']
@@ -77,6 +78,18 @@ export function apply(ctx) {
     },
     async execute(args) {
       return json(await runRefresh(args))
+    },
+  })
+  ctx.tools.register({
+    name: verifyReviewTool.name,
+    description: verifyReviewTool.description,
+    parameters: verifyReviewTool.inputSchema,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args) {
+      return json(await verifyReview(args))
     },
   })
   ctx.tools.register({

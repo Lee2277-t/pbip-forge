@@ -99,6 +99,17 @@ node bin/pbip-forge.mjs refresh examples/refresh/block.json --markdown
 
 两次都用 `refresh <任务.json> --json`，或把同一配置传给 Codex、DSH 的 `powerbi_refresh`。也可继续传入 `baselineReceiptSha256` 和 `candidateReceiptSha256` 分别锁定两份回执。已有两份交付时，用 `compare-output --candidate-receipt-sha256 <已复核摘要>` 单独核对候选回执。
 
+#### 交付后复验
+
+成功的预审和交付都会返回可移交的 `reviewRecord`。它保存两份回执摘要、规则、严格校验设置和工具版本。把预审 JSON 或其中的 `reviewRecord` 保存到交付目录之外，接收方可在原来复核用的 PBIP Forge 版本上运行下列命令。
+
+```powershell
+node bin/pbip-forge.mjs refresh preview-job.json --json | Set-Content -Encoding utf8 review.json
+node bin/pbip-forge.mjs verify-review review.json previous current --json
+```
+
+`verify-review` 检查记录摘要、两份回执和交付文件，再按保存的规则重跑业务比较。用 `--expected-review-sha256` 传入通过独立渠道保存的已接受摘要，可以发现复核记录被整体替换。成功结果的 `reviewReplayed` 为 `true`。复验只读取文件，TMDL 严格校验开关作为原复核设置显示。如需重新执行引擎检查，可对收到的项目运行 `validate --require-tmdl`。Codex 或 DSH 可将 `reviewRecord`、两份目录和可选的 `expectedReviewSha256` 传给 `powerbi_verify_review`。
+
 #### 从事件明细更新留存
 
 将 `manifestPath` 换成 `retention` 对象，并提供 `eventsPath`、`cohortFrom`、`observedBefore`，以及需要时的 `columnMap`。基准使用上一次 `retention` 原始输出目录。截止日保持为独占日期，按已完成采集的时间向前推进。
