@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added `README.en.md`: an English guide with what the tool does, quick start, CLI and MCP reference, data sources, supported visuals, project structure, delivery review, and license. The Chinese `README.md` now links it from the first screen and carries MIT, CI, and latest-release badges.
+- Added three copyable quickstart examples under `examples/quickstart/` — sales, finance, and inventory. Each is a self-contained `spec.json` (inline data, no external files) plus a README with the one-command build and the expected project layout. All three build successfully and pass structural validation; they are listed in the README examples tables.
+- Added `docs/images/pbip-project-structure.png`, a screenshot of a generated `.pbip` project tree (a real `Quickstart Sales` build), referenced from the project-structure section of both READMEs.
+
 ## 1.2.0
 
 - Batch and guarded refresh can copy an existing local PBIR/TMDL project, replace one compatible import partition from CSV, and preserve its report and model definitions.

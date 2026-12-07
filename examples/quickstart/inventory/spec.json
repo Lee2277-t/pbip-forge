@@ -1,0 +1,87 @@
+{
+  "name": "Quickstart Inventory",
+  "model": {
+    "tables": [
+      {
+        "name": "Inventory",
+        "description": "Stock on hand by SKU and warehouse",
+        "columns": [
+          { "name": "SKU", "type": "string" },
+          { "name": "Product", "type": "string" },
+          { "name": "Category", "type": "string" },
+          { "name": "Warehouse", "type": "string" },
+          { "name": "OnHand", "type": "int64", "format": "#,##0" },
+          { "name": "ReorderPoint", "type": "int64", "format": "#,##0" },
+          { "name": "UnitCost", "type": "decimal", "format": "$ #,##0.00" }
+        ],
+        "rows": [
+          ["SKU-1001", "Trail Bike", "Bikes", "North DC", 18, 10, 420],
+          ["SKU-1002", "Road Bike", "Bikes", "North DC", 6, 8, 510],
+          ["SKU-1003", "Helmet", "Accessories", "West DC", 120, 60, 24],
+          ["SKU-1004", "Jersey", "Clothing", "West DC", 45, 50, 32],
+          ["SKU-1005", "Gloves", "Accessories", "South DC", 75, 40, 12],
+          ["SKU-1006", "Bottle Cage", "Accessories", "South DC", 30, 35, 6],
+          ["SKU-1007", "Cycling Shorts", "Clothing", "North DC", 12, 20, 45],
+          ["SKU-1008", "Bike Light", "Accessories", "West DC", 8, 15, 28],
+          ["SKU-1009", "Saddle", "Bikes", "South DC", 22, 10, 65],
+          ["SKU-1010", "Chain", "Bikes", "North DC", 5, 12, 18]
+        ],
+        "measures": [
+          {
+            "name": "Inventory Value",
+            "expression": "SUMX('Inventory', 'Inventory'[OnHand] * 'Inventory'[UnitCost])",
+            "format": "$ #,##0",
+            "folder": "KPIs"
+          },
+          {
+            "name": "Units On Hand",
+            "expression": "SUM('Inventory'[OnHand])",
+            "format": "#,##0",
+            "folder": "KPIs"
+          },
+          {
+            "name": "Reorder Alerts",
+            "expression": "COUNTROWS(FILTER('Inventory', 'Inventory'[OnHand] < 'Inventory'[ReorderPoint]))",
+            "format": "#,##0",
+            "folder": "KPIs",
+            "description": "SKUs whose stock is below their reorder point"
+          }
+        ]
+      }
+    ]
+  },
+  "pages": [
+    {
+      "title": "Inventory position",
+      "displayName": "Stock",
+      "visuals": [
+        { "type": "card", "title": "Inventory value", "values": ["Inventory[Inventory Value]"], "x": 24, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Units on hand", "values": ["Inventory[Units On Hand]"], "x": 336, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Reorder alerts", "values": ["Inventory[Reorder Alerts]"], "x": 648, "y": 88, "width": 296, "height": 104 },
+        {
+          "type": "bar",
+          "title": "Inventory value by warehouse",
+          "category": "Inventory[Warehouse]",
+          "values": ["Inventory[Inventory Value]"],
+          "sort": "desc",
+          "legend": false,
+          "dataLabels": true,
+          "x": 24,
+          "y": 208,
+          "width": 600,
+          "height": 360
+        },
+        {
+          "type": "donut",
+          "title": "Inventory value by category",
+          "category": "Inventory[Category]",
+          "values": ["Inventory[Inventory Value]"],
+          "x": 640,
+          "y": 208,
+          "width": 616,
+          "height": 360
+        }
+      ]
+    }
+  ]
+}

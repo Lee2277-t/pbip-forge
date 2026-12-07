@@ -1,8 +1,12 @@
 # PBIP Forge
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![CI](https://github.com/Lee2277-t/pbip-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/Lee2277-t/pbip-forge/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Lee2277-t/pbip-forge)](https://github.com/Lee2277-t/pbip-forge/releases/latest)
+
 **从 CSV 生成可编辑的 Power BI 项目（`.pbip`），并在每次交付前检查数据、模型和报表的变化。**
 
-[GitHub Releases](https://github.com/Lee2277-t/pbip-forge/releases) · [English](#english) · [Codex 安装](platforms/codex.md) · [DSH 安装](platforms/dsh.md)
+[GitHub Releases](https://github.com/Lee2277-t/pbip-forge/releases) · [English](README.en.md) · [Codex 安装](platforms/codex.md) · [DSH 安装](platforms/dsh.md)
 
 **[下载销售仪表板示例 ZIP](https://github.com/Lee2277-t/pbip-forge/releases/download/demo-v1/pbip-forge-sales-sample.zip)** · [示例说明](https://github.com/Lee2277-t/pbip-forge/releases/tag/demo-v1)
 
@@ -205,6 +209,24 @@ MCP 工具：`powerbi_create`、`powerbi_help`、`powerbi_validate`、`powerbi_o
 
 ---
 
+## 三个最小可跑示例
+
+每个示例都是一份自包含的 `spec.json`（数据内联，零外部依赖），一条命令即可生成可编辑的 `.pbip` 项目。配置、运行命令和预期产物见各示例目录的说明。
+
+| 示例 | 场景 | 配置文件 | 预期产物 |
+| --- | --- | --- | --- |
+| 销售 | 品类营收、营收趋势、客单价 | [`spec.json`](examples/quickstart/sales/spec.json) · [说明](examples/quickstart/sales/README.md) | 1 页 · 6 视觉对象 · 2 表 1 关系 3 度量 |
+| 财务 | 部门预算 vs 实际、超支差异 | [`spec.json`](examples/quickstart/finance/spec.json) · [说明](examples/quickstart/finance/README.md) | 1 页 · 6 视觉对象 · 1 表 4 度量 |
+| 库存 | 仓库库存价值、补货预警 | [`spec.json`](examples/quickstart/inventory/spec.json) · [说明](examples/quickstart/inventory/README.md) | 1 页 · 6 视觉对象 · 1 表 3 度量 |
+
+```powershell
+node bin/pbip-forge.mjs build examples/quickstart/sales/spec.json --output out/sales --json
+```
+
+三个示例都已实际生成并通过 PBIR 结构校验；本机装有可加载的 Power BI TMDL 组件时还会通过 TMDL 解析。全量索引见 [`examples/quickstart/README.md`](examples/quickstart/README.md)。
+
+---
+
 ## 最小示例
 
 ```json
@@ -351,6 +373,8 @@ node bin/pbip-forge.mjs batch examples/regional-sales-batch.json --output region
   StaticResources/RegisteredResources/<Theme>.json
 ```
 
+![生成的 .pbip 项目结构：TMDL 语义模型、PBIR 报表页与视觉对象、主题资源](docs/images/pbip-project-structure.png)
+
 全部是文本文件，适合 Git 版本管理和 Agent 修改。
 
 ---
@@ -394,6 +418,8 @@ MIT。见 [`LICENSE`](LICENSE)。
 ---
 
 ## English
+
+**完整英文版：[`README.en.md`](README.en.md)。**
 
 **PBIP Forge** builds editable Power BI projects from CSV and helps you review scheduled report updates.
 

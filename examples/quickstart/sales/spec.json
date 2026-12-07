@@ -1,0 +1,106 @@
+{
+  "name": "Quickstart Sales",
+  "model": {
+    "tables": [
+      {
+        "name": "Product",
+        "description": "Product dimension",
+        "columns": [
+          { "name": "ProductKey", "type": "int64", "summarizeBy": "none", "hidden": true },
+          { "name": "Product", "type": "string" },
+          { "name": "Category", "type": "string" }
+        ],
+        "rows": [
+          [1, "Trail Bike", "Bikes"],
+          [2, "Road Bike", "Bikes"],
+          [3, "Helmet", "Accessories"],
+          [4, "Jersey", "Clothing"]
+        ]
+      },
+      {
+        "name": "Sales",
+        "description": "Sales fact table",
+        "columns": [
+          { "name": "Date", "type": "date", "format": "yyyy-mm-dd" },
+          { "name": "ProductKey", "type": "int64", "summarizeBy": "none" },
+          { "name": "Region", "type": "string" },
+          { "name": "Units", "type": "int64", "format": "#,##0" },
+          { "name": "Amount", "type": "double", "format": "$ #,##0.00" }
+        ],
+        "rows": [
+          ["2026-01-05", 1, "North", 2, 2400],
+          ["2026-01-19", 2, "West", 1, 1800],
+          ["2026-02-02", 3, "South", 4, 320],
+          ["2026-02-16", 1, "North", 3, 3600],
+          ["2026-03-02", 4, "West", 2, 180],
+          ["2026-03-16", 2, "South", 2, 3600],
+          ["2026-04-06", 1, "West", 1, 1200],
+          ["2026-04-20", 3, "North", 6, 480]
+        ],
+        "measures": [
+          {
+            "name": "Total Sales",
+            "expression": "SUM('Sales'[Amount])",
+            "format": "$ #,##0",
+            "folder": "KPIs",
+            "description": "Revenue for the selected period"
+          },
+          {
+            "name": "Units Sold",
+            "expression": "SUM('Sales'[Units])",
+            "format": "#,##0",
+            "folder": "KPIs"
+          },
+          {
+            "name": "Average Order Value",
+            "expression": "DIVIDE([Total Sales], COUNTROWS('Sales'))",
+            "format": "$ #,##0.00",
+            "folder": "KPIs"
+          }
+        ]
+      }
+    ],
+    "relationships": [
+      {
+        "from": "Sales[ProductKey]",
+        "to": "Product[ProductKey]",
+        "cardinality": "manyToOne"
+      }
+    ]
+  },
+  "pages": [
+    {
+      "title": "Sales overview",
+      "displayName": "Overview",
+      "visuals": [
+        { "type": "card", "title": "Revenue", "values": ["Sales[Total Sales]"], "x": 24, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Units sold", "values": ["Sales[Units Sold]"], "x": 336, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Average order value", "values": ["Sales[Average Order Value]"], "x": 648, "y": 88, "width": 296, "height": 104 },
+        {
+          "type": "bar",
+          "title": "Revenue by category",
+          "category": "Product[Category]",
+          "values": ["Sales[Total Sales]"],
+          "sort": "desc",
+          "legend": false,
+          "dataLabels": true,
+          "x": 24,
+          "y": 208,
+          "width": 600,
+          "height": 360
+        },
+        {
+          "type": "line",
+          "title": "Revenue trend",
+          "category": "Sales[Date]",
+          "values": ["Sales[Total Sales]"],
+          "legend": false,
+          "x": 640,
+          "y": 208,
+          "width": 616,
+          "height": 360
+        }
+      ]
+    }
+  ]
+}

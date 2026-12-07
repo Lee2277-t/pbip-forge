@@ -1,0 +1,92 @@
+{
+  "name": "Quickstart Finance",
+  "model": {
+    "tables": [
+      {
+        "name": "Budget",
+        "description": "Monthly budget and actual spend by department",
+        "columns": [
+          { "name": "Month", "type": "date", "format": "yyyy-mm" },
+          { "name": "Department", "type": "string" },
+          { "name": "Account", "type": "string" },
+          { "name": "Budget", "type": "double", "format": "$ #,##0.00" },
+          { "name": "Actual", "type": "double", "format": "$ #,##0.00" }
+        ],
+        "rows": [
+          ["2026-01-01", "Engineering", "Software", 240000, 252000],
+          ["2026-01-01", "Marketing", "Campaigns", 90000, 84500],
+          ["2026-01-01", "Operations", "Logistics", 60000, 61200],
+          ["2026-02-01", "Engineering", "Software", 240000, 238000],
+          ["2026-02-01", "Marketing", "Campaigns", 90000, 96800],
+          ["2026-02-01", "Operations", "Logistics", 60000, 58900],
+          ["2026-03-01", "Engineering", "Software", 240000, 246500],
+          ["2026-03-01", "Marketing", "Campaigns", 90000, 87200],
+          ["2026-03-01", "Operations", "Logistics", 60000, 61000],
+          ["2026-03-01", "People", "Recruiting", 35000, 29800]
+        ],
+        "measures": [
+          {
+            "name": "Total Budget",
+            "expression": "SUM('Budget'[Budget])",
+            "format": "$ #,##0",
+            "folder": "Variance"
+          },
+          {
+            "name": "Total Actual",
+            "expression": "SUM('Budget'[Actual])",
+            "format": "$ #,##0",
+            "folder": "Variance"
+          },
+          {
+            "name": "Variance",
+            "expression": "[Total Actual] - [Total Budget]",
+            "format": "$ #,##0.00",
+            "folder": "Variance",
+            "description": "Positive values mean overspend"
+          },
+          {
+            "name": "Variance %",
+            "expression": "DIVIDE([Variance], [Total Budget])",
+            "format": "0.0%",
+            "folder": "Variance"
+          }
+        ]
+      }
+    ]
+  },
+  "pages": [
+    {
+      "title": "Budget vs actual",
+      "displayName": "Variance",
+      "visuals": [
+        { "type": "card", "title": "Actual spend", "values": ["Budget[Total Actual]"], "x": 24, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Variance", "values": ["Budget[Variance]"], "x": 336, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Variance %", "values": ["Budget[Variance %]"], "x": 648, "y": 88, "width": 296, "height": 104 },
+        {
+          "type": "column",
+          "title": "Budget and actual by department",
+          "category": "Budget[Department]",
+          "values": ["Budget[Total Budget]", "Budget[Total Actual]"],
+          "legend": true,
+          "x": 24,
+          "y": 208,
+          "width": 600,
+          "height": 360
+        },
+        {
+          "type": "bar",
+          "title": "Variance by department",
+          "category": "Budget[Department]",
+          "values": ["Budget[Variance]"],
+          "sort": "desc",
+          "legend": false,
+          "dataLabels": true,
+          "x": 640,
+          "y": 208,
+          "width": 616,
+          "height": 360
+        }
+      ]
+    }
+  ]
+}
