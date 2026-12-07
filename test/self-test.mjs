@@ -1146,6 +1146,19 @@ try {
       const [module, serialized, model] = process.argv.slice(1)
       const request = JSON.parse(serialized)
       const middle = path.join(request.deliveries[1], 'build-receipt.json')
+      // The CLI reports realpath spelling while this trace rebuilds delivery paths from
+      // os.tmpdir(). Windows 8.3 short names and junctions make those strings differ, so
+      // compare the file each spelling resolves to instead of the raw path text.
+      const spellings = new Map()
+      const identity = file => {
+        if (typeof file !== 'string') return file
+        if (!spellings.has(file)) {
+          try { spellings.set(file, streams.realpathSync.native(file)) } catch { spellings.set(file, path.resolve(file)) }
+        }
+        return spellings.get(file)
+      }
+      const modelPath = identity(model)
+      const middlePath = identity(middle)
       const readFile = fs.readFile
       const createReadStream = streams.createReadStream
       let textReads = 0
@@ -1153,21 +1166,26 @@ try {
       let middleReads = 0
       let corrupt = false
       streams.createReadStream = (file, ...options) => {
-        if (file === model) inventoryReads++
+        if (identity(file) === modelPath) inventoryReads++
         return createReadStream(file, ...options)
       }
       fs.readFile = async (file, ...options) => {
-        if (file === model) textReads++
-        if (file === middle && corrupt && ++middleReads === 2) await fs.appendFile(model, '\\n')
+        const filePath = identity(file)
+        if (filePath === modelPath) textReads++
+        if (filePath === middlePath && corrupt && ++middleReads === 2) await fs.appendFile(modelPath, '\\n')
         return readFile(file, ...options)
       }
       syncBuiltinESMExports()
       const { verifyReviewChain } = await import(module)
       const normal = await verifyReviewChain(request)
       const counts = { textReads, inventoryReads }
+      // Replaying the same deliveries through their canonical spelling must account identically.
+      const canonical = { ...request, deliveries: request.deliveries.map(identity) }
+      const canonicalNormal = await verifyReviewChain(canonical)
+      const canonicalCounts = { textReads: textReads - counts.textReads, inventoryReads: inventoryReads - counts.inventoryReads }
       corrupt = true
       const changed = await verifyReviewChain(request)
-      console.log(JSON.stringify({ normal, counts, changed }))
+      console.log(JSON.stringify({ normal, counts, canonicalNormal, canonicalCounts, changed }))
     `
     const verifier = new URL('../src/review-record.mjs', import.meta.url).href
     const traced = await exec(process.execPath, ['--input-type=module', '-e', trace, verifier, JSON.stringify(request), model],
@@ -1175,6 +1193,8 @@ try {
     const observed = JSON.parse(traced.stdout)
     assert.deepEqual(observed.normal, checked)
     assert.deepEqual(observed.counts, { textReads: 1, inventoryReads: 2 })
+    assert.deepEqual(observed.canonicalNormal, checked)
+    assert.deepEqual(observed.canonicalCounts, observed.counts)
     assert.equal(observed.changed.failedLink, 2)
     assert.equal(observed.changed.review.baseline.issues.find(issue => issue.path.endsWith('/Sales.tmdl'))?.code, 'modified')
   })
