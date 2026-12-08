@@ -6,6 +6,8 @@
 
 **Build editable Power BI projects (`.pbip`) from CSV — and review every scheduled report update before it ships.**
 
+**[Case gallery](https://lee2277-t.github.io/pbip-forge/) — five runnable examples with real build screenshots.**
+
 PBIP Forge writes the files Power BI Desktop reads: a TMDL semantic model and a PBIR report with native visuals. Generation and validation are fully headless — no Desktop window is opened, no ribbon is clicked. Watch the data, model, and report change between two deliveries before you accept an update.
 
 [中文说明](README.md) · [GitHub Releases](https://github.com/Lee2277-t/pbip-forge/releases) · [Workflow verification](docs/WORKFLOW-VERIFICATION.md) · [Full spec reference](docs/SPEC.md)
@@ -34,22 +36,24 @@ node bin/pbip-forge.mjs open "out/sales/Quickstart Sales.pbip"
 
 To view it by hand, open `out/sales/Quickstart Sales.pbip` in Power BI Desktop; use `File > Save as` for a single `.pbix` file, or publish to a Fabric workspace.
 
-## Three copyable examples
+## Five copyable examples
 
-Each example is a self-contained `spec.json` with inline data, so it runs with one command and no external files.
+Each example is a self-contained `spec.json` with inline data, so it runs with one command and no external files. The [case gallery](https://lee2277-t.github.io/pbip-forge/) shows the real build output for every example.
 
 | Example | Scenario | Expected output |
 | --- | --- | --- |
 | [Sales](examples/quickstart/sales/README.md) · [spec](examples/quickstart/sales/spec.json) | Revenue by category, revenue trend, average order value | 1 page · 6 visuals · 2 tables, 1 relationship, 3 measures |
 | [Finance](examples/quickstart/finance/README.md) · [spec](examples/quickstart/finance/spec.json) | Budget vs actual by department, overspend variance | 1 page · 6 visuals · 1 table, 4 measures |
 | [Inventory](examples/quickstart/inventory/README.md) · [spec](examples/quickstart/inventory/spec.json) | Inventory value by warehouse, reorder alerts | 1 page · 6 visuals · 1 table, 3 measures |
+| [HR](examples/quickstart/hr/README.md) · [spec](examples/quickstart/hr/spec.json) | Headcount and attrition rate by department | 1 page · 7 visuals · 1 table, 3 measures |
+| [Project hours](examples/quickstart/project/README.md) · [spec](examples/quickstart/project/spec.json) | Planned vs actual hours, variance by project | 1 page · 6 visuals · 1 table, 4 measures |
 
 ```bash
 node bin/pbip-forge.mjs build examples/quickstart/finance/spec.json --output out/finance --json
-node bin/pbip-forge.mjs build examples/quickstart/inventory/spec.json --output out/inventory --json
+node bin/pbip-forge.mjs build examples/quickstart/hr/spec.json --output out/hr --json
 ```
 
-All three have been built and structurally validated with the current release (PBIR structure checks, plus TMDL parsing where the engine component is available). Replace the inline `rows` with your own data, or point a table at a CSV file with `"csv": "C:\\data\\sales.csv"`, to turn an example into a real project. See [the spec reference](docs/SPEC.md) for every field.
+All five have been built and structurally validated with the current release (PBIR structure checks, plus TMDL parsing where the engine component is available). Replace the inline `rows` with your own data, or point a table at a CSV file with `"csv": "C:\\data\\sales.csv"`, to turn an example into a real project. See [the spec reference](docs/SPEC.md) for every field.
 
 ## CLI
 

@@ -1,0 +1,102 @@
+{
+  "name": "Quickstart HR",
+  "model": {
+    "tables": [
+      {
+        "name": "HR",
+        "description": "Monthly headcount and separations by department",
+        "columns": [
+          { "name": "Month", "type": "date", "format": "yyyy-mm" },
+          { "name": "Department", "type": "string" },
+          { "name": "ActiveHeadcount", "type": "int64", "format": "#,##0" },
+          { "name": "AverageHeadcount", "type": "int64", "format": "#,##0" },
+          { "name": "Separations", "type": "int64", "format": "#,##0" }
+        ],
+        "rows": [
+          ["2026-01-01", "Engineering", 86, 83, 3],
+          ["2026-01-01", "Sales", 52, 50, 2],
+          ["2026-01-01", "Support", 38, 39, 4],
+          ["2026-02-01", "Engineering", 88, 87, 2],
+          ["2026-02-01", "Sales", 54, 53, 1],
+          ["2026-02-01", "Support", 37, 37, 3],
+          ["2026-03-01", "Engineering", 91, 89, 1],
+          ["2026-03-01", "Sales", 51, 52, 4],
+          ["2026-03-01", "Support", 36, 36, 2],
+          ["2026-04-01", "Engineering", 93, 92, 2],
+          ["2026-04-01", "Sales", 53, 52, 2],
+          ["2026-04-01", "Support", 35, 35, 1]
+        ],
+        "measures": [
+          {
+            "name": "Headcount",
+            "expression": "SUM('HR'[ActiveHeadcount])",
+            "format": "#,##0",
+            "folder": "People",
+            "description": "Active employees at month end"
+          },
+          {
+            "name": "Separations",
+            "expression": "SUM('HR'[Separations])",
+            "format": "#,##0",
+            "folder": "People",
+            "description": "Employees who left during the month"
+          },
+          {
+            "name": "Attrition Rate",
+            "expression": "DIVIDE([Separations], SUM('HR'[AverageHeadcount]))",
+            "format": "0.0%",
+            "folder": "People",
+            "description": "Separations divided by average headcount"
+          }
+        ]
+      }
+    ]
+  },
+  "pages": [
+    {
+      "title": "People overview",
+      "displayName": "Headcount",
+      "visuals": [
+        { "type": "card", "title": "Headcount", "values": ["HR[Headcount]"], "x": 24, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Separations", "values": ["HR[Separations]"], "x": 336, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Attrition rate", "values": ["HR[Attrition Rate]"], "x": 648, "y": 88, "width": 296, "height": 104 },
+        {
+          "type": "column",
+          "title": "Headcount by department",
+          "category": "HR[Department]",
+          "values": ["HR[Headcount]"],
+          "legend": false,
+          "dataLabels": true,
+          "x": 24,
+          "y": 208,
+          "width": 400,
+          "height": 440
+        },
+        {
+          "type": "line",
+          "title": "Attrition trend",
+          "category": "HR[Month]",
+          "values": ["HR[Attrition Rate]"],
+          "legend": false,
+          "x": 440,
+          "y": 208,
+          "width": 400,
+          "height": 440
+        },
+        {
+          "type": "bar",
+          "title": "Separations by department",
+          "category": "HR[Department]",
+          "values": ["HR[Separations]"],
+          "sort": "desc",
+          "legend": false,
+          "dataLabels": true,
+          "x": 856,
+          "y": 208,
+          "width": 400,
+          "height": 440
+        }
+      ]
+    }
+  ]
+}

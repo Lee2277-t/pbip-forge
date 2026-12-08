@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 — 2026-12-08
 
+- Added a static case gallery under `site/` with five business examples, real build-artifact screenshots, copyable commands, spec excerpts, and links back to GitHub. Added `.github/workflows/pages.yml` to build and deploy it through GitHub Pages; the deploy step retries once if the first attempt fails.
+- Added two runnable quickstart examples: `examples/quickstart/hr/` (headcount and attrition rate) and `examples/quickstart/project/` (planned vs actual hours). Each has inline data, a README, expected output, and a passing strict TMDL build. The README example tables and the quickstart index now list five examples.
+- Added `docs/community/reddit-powerbi-post.md` and `docs/community/zhihu-post.md` with draft titles, post bodies, and posting checklists. Both state the boundary explicitly: this is a TMDL/PBIR generator; rendering, refresh, and publishing still require Power BI Desktop or Fabric.
+- Bumped the package version to 1.3.0 and linked the gallery from the first screen of both READMEs.
 - Added `README.en.md`: an English guide with what the tool does, quick start, CLI and MCP reference, data sources, supported visuals, project structure, delivery review, and license. The Chinese `README.md` now links it from the first screen and carries MIT, CI, and latest-release badges.
 - Added three copyable quickstart examples under `examples/quickstart/` — sales, finance, and inventory. Each is a self-contained `spec.json` (inline data, no external files) plus a README with the one-command build and the expected project layout. All three build successfully and pass structural validation; they are listed in the README examples tables.
 - Added `docs/images/pbip-project-structure.png`, a screenshot of a generated `.pbip` project tree (a real `Quickstart Sales` build), referenced from the project-structure section of both READMEs.

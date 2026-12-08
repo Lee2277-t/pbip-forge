@@ -1,0 +1,97 @@
+{
+  "name": "Quickstart Project",
+  "model": {
+    "tables": [
+      {
+        "name": "ProjectHours",
+        "description": "Planned and actual hours by project and month",
+        "columns": [
+          { "name": "Month", "type": "date", "format": "yyyy-mm" },
+          { "name": "Project", "type": "string" },
+          { "name": "Client", "type": "string" },
+          { "name": "Phase", "type": "string" },
+          { "name": "PlannedHours", "type": "int64", "format": "#,##0" },
+          { "name": "ActualHours", "type": "int64", "format": "#,##0" }
+        ],
+        "rows": [
+          ["2026-01-01", "Atlas", "Northwind", "Discovery", 320, 348],
+          ["2026-01-01", "Beacon", "Contoso", "Build", 480, 452],
+          ["2026-01-01", "Cobalt", "Fabrikam", "Testing", 240, 268],
+          ["2026-02-01", "Atlas", "Northwind", "Discovery", 300, 286],
+          ["2026-02-01", "Beacon", "Contoso", "Build", 520, 548],
+          ["2026-02-01", "Cobalt", "Fabrikam", "Testing", 220, 204],
+          ["2026-03-01", "Atlas", "Northwind", "Build", 460, 512],
+          ["2026-03-01", "Beacon", "Contoso", "Build", 540, 522],
+          ["2026-03-01", "Cobalt", "Fabrikam", "Launch", 180, 192],
+          ["2026-04-01", "Atlas", "Northwind", "Build", 440, 426],
+          ["2026-04-01", "Beacon", "Contoso", "Launch", 360, 388],
+          ["2026-04-01", "Cobalt", "Fabrikam", "Launch", 160, 154]
+        ],
+        "measures": [
+          {
+            "name": "Planned Hours",
+            "expression": "SUM('ProjectHours'[PlannedHours])",
+            "format": "#,##0",
+            "folder": "Delivery",
+            "description": "Hours approved in the project plan"
+          },
+          {
+            "name": "Actual Hours",
+            "expression": "SUM('ProjectHours'[ActualHours])",
+            "format": "#,##0",
+            "folder": "Delivery",
+            "description": "Hours booked by the delivery team"
+          },
+          {
+            "name": "Variance Hours",
+            "expression": "[Actual Hours] - [Planned Hours]",
+            "format": "#,##0",
+            "folder": "Delivery",
+            "description": "Positive values mean the project used more hours than planned"
+          },
+          {
+            "name": "Variance %",
+            "expression": "DIVIDE([Variance Hours], [Planned Hours])",
+            "format": "0.0%",
+            "folder": "Delivery"
+          }
+        ]
+      }
+    ]
+  },
+  "pages": [
+    {
+      "title": "Project hours",
+      "displayName": "Delivery",
+      "visuals": [
+        { "type": "card", "title": "Planned hours", "values": ["ProjectHours[Planned Hours]"], "x": 24, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Actual hours", "values": ["ProjectHours[Actual Hours]"], "x": 336, "y": 88, "width": 296, "height": 104 },
+        { "type": "card", "title": "Variance hours", "values": ["ProjectHours[Variance Hours]"], "x": 648, "y": 88, "width": 296, "height": 104 },
+        {
+          "type": "column",
+          "title": "Planned vs actual by project",
+          "category": "ProjectHours[Project]",
+          "values": ["ProjectHours[Planned Hours]", "ProjectHours[Actual Hours]"],
+          "legend": true,
+          "x": 24,
+          "y": 208,
+          "width": 600,
+          "height": 440
+        },
+        {
+          "type": "bar",
+          "title": "Variance by project",
+          "category": "ProjectHours[Project]",
+          "values": ["ProjectHours[Variance Hours]"],
+          "sort": "desc",
+          "legend": false,
+          "dataLabels": true,
+          "x": 640,
+          "y": 208,
+          "width": 616,
+          "height": 440
+        }
+      ]
+    }
+  ]
+}
