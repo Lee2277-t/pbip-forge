@@ -1,0 +1,10 @@
+# pbip-forge
+
+> Create complete Power BI projects (`.pbip`) directly from declarative JSON specs: TMDL semantic models, DAX measures, relationships, PBIR report pages, and native visuals. Works as a CLI, a **universal stdio MCP server** (`mcp/server.mjs`), and a DeepSeek Harness (DSH) plugin.
+
+## Entrypoints
+
+- **Universal MCP Server**: `node mcp/server.mjs`
+- **CLI**: `node bin/pbip-forge.mjs`
+- **JS Core API**: `import ... from './src/forge.mjs'`
+- **Tests**: `node test/self-test.mjs`
