@@ -22,6 +22,7 @@ import { apply } from '../index.js'
 import { buildMeasureGraph, indirectMeasureUses } from '../src/dax-dependencies.mjs'
 import { measureKey, readMeasureTable } from '../src/review.mjs'
 import { renderReviewMarkdown } from '../src/review-markdown.mjs'
+import { dateToIso, inferColumnType, loadTableData, parseDateValue } from '../src/data.mjs'
 
 const results = []
 const cli = fileURLToPath(new URL('../bin/pbip-forge.mjs', import.meta.url))
@@ -108,6 +109,24 @@ const spec = {
 let built
 
 try {
+  await check('does not silently parse date prefixes as complete dates', async () => {
+    assert.equal(parseDateValue('2026-01-07 note'), undefined)
+    assert.equal(parseDateValue('2026-01-07T09:30oops'), undefined)
+    assert.equal(parseDateValue('2026-01-07T09:30:12Z'), undefined)
+    assert.equal(inferColumnType(['2026-01-07 note', '2026-01-08 other']), 'string')
+    assert.equal(dateToIso(parseDateValue('2026-01-07')), '2026-01-07')
+    assert.equal(dateToIso(parseDateValue('2026-01-07T09:30:12.123456')), '2026-01-07T09:30:12')
+    const warnings = []
+    const inferred = await loadTableData({ name: 'Notes', columns: [{ name: 'Note' }],
+      rows: [['2026-01-07 note'], ['2026-01-08 other']] }, warnings)
+    assert.equal(inferred.columns[0].type, 'string')
+    assert.deepEqual(inferred.columns[0]._values, ['2026-01-07 note', '2026-01-08 other'])
+    const typed = await loadTableData({ name: 'Dates', columns: [{ name: 'Date', type: 'date' }],
+      rows: [['2026-01-07 note'], ['2026-01-08']] }, warnings)
+    assert.deepEqual(typed.columns[0]._values, [null, '2026-01-08'])
+    assert.ok(warnings.some(warning => warning.includes('replaced with null')))
+  })
+
   await check('builds a complete project', async () => {
     built = await buildProject({ spec }, { outputDir: workDir })
     assert.equal(built.ok, true)
